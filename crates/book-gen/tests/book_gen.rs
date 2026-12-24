@@ -706,6 +706,115 @@ fn ruby_whose_base_includes_a_dropped_gaiji_is_dropped() {
 }
 
 #[test]
+fn ruby_around_a_dropped_gaiji_is_dropped_only_when_its_base_includes_the_gaiji() {
+    let table: [(&str, Vec<Segment>); 30] = [
+        (
+            "G｜東京《とうきょう》。",
+            vec![ruby("東京", "とうきょう"), text("。")],
+        ),
+        ("G東京《とうきょう》。", vec![text("東京。")]),
+        (
+            "Gとんぼ《トンボ》。",
+            vec![ruby("とんぼ", "トンボ"), text("。")],
+        ),
+        (
+            "GABC《エービーシー》。",
+            vec![ruby("ABC", "エービーシー"), text("。")],
+        ),
+        ("G東京。", vec![text("東京。")]),
+        (
+            "G《やんま》｜東京《とうきょう》。",
+            vec![ruby("東京", "とうきょう"), text("。")],
+        ),
+        (
+            "G《やんま》東京《とうきょう》。",
+            vec![ruby("東京", "とうきょう"), text("。")],
+        ),
+        (
+            "G《やんま》とんぼ《トンボ》。",
+            vec![ruby("とんぼ", "トンボ"), text("。")],
+        ),
+        (
+            "G《やんま》ABC《エービーシー》。",
+            vec![ruby("ABC", "エービーシー"), text("。")],
+        ),
+        ("G《やんま》東京。", vec![text("東京。")]),
+        (
+            "のG｜東京《とうきょう》。",
+            vec![text("の"), ruby("東京", "とうきょう"), text("。")],
+        ),
+        ("のG東京《とうきょう》。", vec![text("の東京。")]),
+        ("のGとんぼ《トンボ》。", vec![text("のとんぼ。")]),
+        (
+            "のGABC《エービーシー》。",
+            vec![text("の"), ruby("ABC", "エービーシー"), text("。")],
+        ),
+        ("のG東京。", vec![text("の東京。")]),
+        (
+            "のG《やんま》｜東京《とうきょう》。",
+            vec![text("の"), ruby("東京", "とうきょう"), text("。")],
+        ),
+        (
+            "のG《やんま》東京《とうきょう》。",
+            vec![text("の"), ruby("東京", "とうきょう"), text("。")],
+        ),
+        (
+            "のG《やんま》とんぼ《トンボ》。",
+            vec![text("の"), ruby("とんぼ", "トンボ"), text("。")],
+        ),
+        (
+            "のG《やんま》ABC《エービーシー》。",
+            vec![text("の"), ruby("ABC", "エービーシー"), text("。")],
+        ),
+        ("のG《やんま》東京。", vec![text("の東京。")]),
+        (
+            "大G｜東京《とうきょう》。",
+            vec![text("大"), ruby("東京", "とうきょう"), text("。")],
+        ),
+        ("大G東京《とうきょう》。", vec![text("大東京。")]),
+        (
+            "大Gとんぼ《トンボ》。",
+            vec![text("大"), ruby("とんぼ", "トンボ"), text("。")],
+        ),
+        (
+            "大GABC《エービーシー》。",
+            vec![text("大"), ruby("ABC", "エービーシー"), text("。")],
+        ),
+        ("大G東京。", vec![text("大東京。")]),
+        (
+            "大G《おおやんま》｜東京《とうきょう》。",
+            vec![text("大"), ruby("東京", "とうきょう"), text("。")],
+        ),
+        (
+            "大G《おおやんま》東京《とうきょう》。",
+            vec![text("大"), ruby("東京", "とうきょう"), text("。")],
+        ),
+        (
+            "大G《おおやんま》とんぼ《トンボ》。",
+            vec![text("大"), ruby("とんぼ", "トンボ"), text("。")],
+        ),
+        (
+            "大G《おおやんま》ABC《エービーシー》。",
+            vec![text("大"), ruby("ABC", "エービーシー"), text("。")],
+        ),
+        ("大G《おおやんま》東京。", vec![text("大東京。")]),
+    ];
+    let failures: Vec<String> = table
+        .into_iter()
+        .filter_map(|(line, expected)| {
+            let line = line.replace('G', "※［＃「虫＋廷」、第3水準1-91-43］");
+            let book = parse_aozora(&format!("題\n著\n\n　{line}\n"));
+            let actual = (
+                book.chapters[0].sentences().next()?.0.clone(),
+                book.dropped_gaiji,
+            );
+            (actual != (expected.clone(), 1)).then(|| format!("{line}: {actual:?}"))
+        })
+        .collect();
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[test]
 fn chapter_whose_clips_are_all_zero_length_has_only_its_xhtml() {
     let book = parse_aozora(SOURCE);
     let requests = google_requests(&book).unwrap();

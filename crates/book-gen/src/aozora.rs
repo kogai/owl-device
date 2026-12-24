@@ -374,17 +374,17 @@ fn segments(line: &str, dropped_gaiji: &mut usize) -> Vec<Segment> {
                                     .next()
                                     .is_some_and(|c| char_class(c) == Some(CharClass::Kanji)))
                 });
+                dropped_at = None;
                 if base_includes_dropped {
+                    // 捨てた親文字を本文に移すのは、後ろのルビの親文字が、捨てた親文字まで伸びないようにするためである。
+                    push_text(&mut segments, std::mem::take(&mut text));
                     continue;
                 }
                 let base = text.split_off(start);
                 if base.is_empty() {
                     continue;
                 }
-                if !text.is_empty() {
-                    segments.push(Segment::Text(std::mem::take(&mut text)));
-                }
-                dropped_at = None;
+                push_text(&mut segments, std::mem::take(&mut text));
                 segments.push(Segment::Ruby {
                     base,
                     reading: reading.to_string(),
@@ -393,10 +393,18 @@ fn segments(line: &str, dropped_gaiji: &mut usize) -> Vec<Segment> {
             _ => text.push(c),
         }
     }
-    if !text.is_empty() {
-        segments.push(Segment::Text(text));
-    }
+    push_text(&mut segments, text);
     segments
+}
+
+fn push_text(segments: &mut Vec<Segment>, text: String) {
+    if text.is_empty() {
+        return;
+    }
+    match segments.last_mut() {
+        Some(Segment::Text(last)) => last.push_str(&text),
+        _ => segments.push(Segment::Text(text)),
+    }
 }
 
 /// 外字の注記に書かれた `U+XXXX` の文字を返す。
