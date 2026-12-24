@@ -45,11 +45,5 @@ tasks:
       vars: [SOURCE_URL]
     vars:
       BOOK: '{{.BOOK | default (.SOURCE_URL | base | trimSuffix ".zip")}}'
-    env:
-      SOURCE_URL: '{{.SOURCE_URL}}'
-      BOOK: '{{.BOOK}}'
-    preconditions:
-      - sh: 'case "$BOOK" in "" | */* | *..*) exit 1 ;; esac'
-        msg: 本の識別名（BOOK）は、空でなく、/ と .. を含まないものにする
     cmds:
-      - mise exec -- cargo run --release --quiet -p book-gen -- "$SOURCE_URL" "{{.BOOKS_DIR}}/$BOOK"
+      - mise exec -- cargo run --release --quiet -p book-gen -- {{shellQuote .SOURCE_URL}} {{shellQuote .BOOKS_DIR}} {{shellQuote .BOOK}}
