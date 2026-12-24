@@ -11,7 +11,7 @@ terraform と go-task の版は `infra/mise.toml` で、チェックサムは `i
 
 ## state
 
-state はこのディレクトリの `terraform.tfstate` に置く（Terraform の既定の local backend）。state には API キーが平文で入るので、`.gitignore` でコミットから外している。state のファイルを人に渡したり、共有の場所に置いたりしない。キーを作り直すときは、`terraform apply -replace=google_apikeys_key.texttospeech` で作り直し、古いキーを登録した先も差し替える。
+state はこのディレクトリの `terraform.tfstate` に置く（Terraform の既定の local backend）。state には API キーが平文で入るので、`.gitignore` でコミットから外している。state のファイルを人に渡したり、共有の場所に置いたりしない。キーを作り直すときは、変数 `key_generation`（既定は 1）の値を上げて `task apply` を走らせる。新しいキーを作ってから古いキーを消すので、apply のあとで新しいキーを登録し直す。登録し直すまでは、古いキーを付けた要求が失敗する。
 
 ## 前提
 
@@ -21,7 +21,7 @@ state はこのディレクトリの `terraform.tfstate` に置く（Terraform �
 
 ## 手順
 
-`infra/` で走らせる。
+クラウド環境の中ではなく、オーナーの手元の端末の `infra/` で走らせる。state とキーを、環境のファイルとセッションの出力に残さないためである。
 
 1. `mise install` で terraform と go-task を入れる。
 2. `export TF_VAR_project_id=<プロジェクトの ID>` でプロジェクトを渡す。
@@ -29,9 +29,9 @@ state はこのディレクトリの `terraform.tfstate` に置く（Terraform �
 4. `task apply` で計画を確かめて作る。
 5. `task key` でキーを表示する。キーはファイルやログに残さない。
 
-Terraform で作れないので、ここからは手で行う。
+Terraform でこの登録を扱えるかは調べていない。ここからは手で行う。
 
-6. Claude Code のクラウド環境の設定で、宛先が `texttospeech.googleapis.com` の要求に、ヘッダ `x-goog-api-key` として 5 のキーを付けるネットワークシークレットを登録する。
+6. Claude Code のクラウド環境の設定で、ネットワークシークレットを登録する。宛先は `texttospeech.googleapis.com`、ヘッダは `x-goog-api-key`、値は手順 5 で表示したキーにする。
 7. 端末の画面とクリップボードからキーを消す。
 
-6 の画面の操作は試していない。
+手順 6 の画面の操作は試しておらず、「クラウド環境の設定」「ネットワークシークレット」という画面の名前も確かめていない。

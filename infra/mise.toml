@@ -1,4 +1,4 @@
-# 取ってくるファイルのチェックサムは mise.lock で固定する。版を変えたら `mise lock` で mise.lock も直す。
+# 版を変えたら `mise lock` で mise.lock も直す。
 [tools]
 terraform = "1.17.3"
 task = "3.55.0"
