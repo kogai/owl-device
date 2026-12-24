@@ -1,0 +1,25 @@
+version: "3"
+
+env:
+  # terraform が版の確かめに checkpoint-api.hashicorp.com へ問い合わせるのを止める。
+  CHECKPOINT_DISABLE: "1"
+
+tasks:
+  init:
+    cmds:
+      - terraform init
+
+  check:
+    deps: [init]
+    cmds:
+      - terraform fmt -check
+      - terraform validate
+
+  apply:
+    deps: [init]
+    cmds:
+      - terraform apply
+
+  key:
+    cmds:
+      - terraform output -raw texttospeech_api_key
