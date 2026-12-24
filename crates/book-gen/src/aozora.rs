@@ -11,7 +11,6 @@ pub struct Book {
     pub title: String,
     /// 著者。テキストの頭の、空行までの行の最後の行である。
     pub author: String,
-    /// 本文の章。
     pub chapters: Vec<Chapter>,
     /// Unicode の符号位置が注記に書かれておらず、本文から落とした外字の数。
     pub dropped_gaiji: usize,
@@ -38,7 +37,6 @@ impl Chapter {
 /// 本文の 1 行にあたる段落。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Paragraph {
-    /// 段落の種類。
     pub kind: ParagraphKind,
     /// 段落の文。見出しは文に分けず、1 つの文にする。区切りは文を持たない。
     pub sentences: Vec<Sentence>,
@@ -47,9 +45,7 @@ pub struct Paragraph {
 /// 段落の種類。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ParagraphKind {
-    /// 見出し。
     Heading,
-    /// 本文。
     Body,
     /// 「＊」や「○」だけの行による場面の区切り。読み上げない。
     Break,
@@ -81,7 +77,6 @@ pub enum Segment {
     Ruby {
         /// ルビを付ける文字列（親文字）。
         base: String,
-        /// ルビ。
         reading: String,
     },
 }
@@ -120,8 +115,8 @@ pub fn read_aozora_zip(bytes: &[u8]) -> Result<String, Error> {
 /// 青空文庫の注記の始まりと終わり。
 const NOTE_OPEN: &str = "［＃";
 const NOTE_CLOSE: char = '］';
-/// 外字の注記の前に置く印。
-const GAIJI_MARK: char = '※';
+/// 外字の注記の前に置く記号。
+const GAIJI_SYMBOL: char = '※';
 /// 凡例の区切りの行の頭。
 const LEGEND_RULE: &str = "-----";
 /// 底本の情報の行の頭。ここから後は本文でない。
@@ -137,7 +132,12 @@ const HEADING_INDENT: &str = "　　　";
 const BREAK_MARKS: &[char] = &['＊', '*', '○', '◇', '◆', '□', '■', '☆', '★', '△', '▲'];
 
 /// 青空文庫の注記付きのテキストを、章・段落・文に分ける。
-/// 書式は青空文庫の「注記一覧」と「ルビの付け方」による（この環境からは読めず、記憶による）。
+/// 見出しの注記は「注記一覧　見出し」（https://www.aozora.gr.jp/annotation/heading.html）に、
+/// ルビと `｜` は「注記一覧　その他」のルビの項（https://www.aozora.gr.jp/annotation/etc.html#ruby）に、
+/// 外字の `U+XXXX` の注記とくの字点は「注記一覧　外字」（https://www.aozora.gr.jp/annotation/external_character.html）に、
+/// `底本：` から後を本文としないことは「注記一覧　青空文庫を越えた利用から」（https://www.aozora.gr.jp/annotation/extra.html#end_annotation）に照らした。
+/// ルビの項は、`｜` のないルビを、漢字のほか平仮名・片仮名・アルファベットのどれか一つの文字種だけの並びにも付けるとするが、ここでは漢字の並びにだけ付ける。
+/// `［＃本文終わり］` の注記は扱わない。凡例の区切りの行、注記のない字下げの見出し、記号だけの区切りの行の扱いは、注記一覧と照らし合わせていない。
 pub fn parse_aozora(text: &str) -> Book {
     let lines: Vec<&str> = text.lines().collect();
     let header_end = lines
@@ -266,7 +266,7 @@ fn segments(line: &str, dropped_gaiji: &mut usize) -> Vec<Segment> {
     let mut ruby_start: Option<usize> = None;
     let mut rest = line;
     while let Some(c) = rest.chars().next() {
-        let gaiji = c == GAIJI_MARK && rest[c.len_utf8()..].starts_with(NOTE_OPEN);
+        let gaiji = c == GAIJI_SYMBOL && rest[c.len_utf8()..].starts_with(NOTE_OPEN);
         if gaiji || rest.starts_with(NOTE_OPEN) {
             let Some(end) = rest.find(NOTE_CLOSE) else {
                 break;

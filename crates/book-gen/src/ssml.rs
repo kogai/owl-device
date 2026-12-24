@@ -1,7 +1,7 @@
 use crate::aozora::{Book, Segment, Sentence};
 use crate::{chapter_name, escape, sentence_id, Error};
 
-/// 最後の文の終わりの時刻を取るために、SSML の終わりに置く印の名前。文の id と重ならない。
+/// 最後の文の終わりの時刻を取るために、SSML の終わりに置く `<mark>` の名前。文の id と重ならない。
 pub const END_MARK: &str = "end";
 
 /// 合成のサービスに送る 1 つのリクエスト。音声のファイル 1 つにあたる。
@@ -13,7 +13,7 @@ pub struct SynthesisRequest {
     pub chapter: usize,
     /// このリクエストで読む文の id。本文の順に並ぶ。
     pub sentence_ids: Vec<String>,
-    /// 送る SSML。文ごとの印と、終わりの `END_MARK` の印を含む。
+    /// 送る SSML。文ごとの `<mark>` と、終わりの `END_MARK` の `<mark>` を含む。
     pub ssml: String,
 }
 
@@ -21,9 +21,9 @@ pub struct SynthesisRequest {
 pub(crate) struct Dialect {
     /// 文より前に置く SSML（`<speak>` など）。
     pub open: String,
-    /// 終わりの印より後に置く SSML（`</speak>` など）。
+    /// 終わりの `<mark>` より後に置く SSML（`</speak>` など）。
     pub close: String,
-    /// 名前から印の要素を作る。
+    /// 名前から `<mark>` にあたる要素を作る。
     pub mark: fn(&str) -> String,
     /// SSML の全体のバイト数の上限。
     pub max_bytes: usize,

@@ -21,10 +21,33 @@ pub use ssml::{SynthesisRequest, END_MARK};
 /// 1 つのリクエストの合成の結果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Synthesis {
-    /// 音声（mp3）。
+    /// 形式が `format` の音声。
     pub audio: Vec<u8>,
-    /// SSML の印の名前ごとの、音声の中の時刻（ミリ秒）。
+    pub format: AudioFormat,
+    /// SSML の `<mark>` の名前ごとの、音声の中の時刻（ミリ秒）。
     pub marks: HashMap<String, u32>,
+}
+
+/// 合成した音声の形式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioFormat {
+    Mp3,
+}
+
+impl AudioFormat {
+    /// EPUB の中の音声のファイルの拡張子。
+    pub(crate) fn file_extension(self) -> &'static str {
+        match self {
+            AudioFormat::Mp3 => "mp3",
+        }
+    }
+
+    /// EPUB の manifest に書く音声のメディアタイプ。
+    pub(crate) fn media_type(self) -> &'static str {
+        match self {
+            AudioFormat::Mp3 => "audio/mpeg",
+        }
+    }
 }
 
 /// 本を作れなかった理由。
@@ -33,31 +56,15 @@ pub enum Error {
     /// 青空文庫の zip を読めない。
     SourceZip(String),
     /// 1 つの文だけで、合成のリクエストの上限（バイト数か読み上げる文字の数）を超える。
-    SentenceTooLong {
-        /// 章の名前。
-        chapter: String,
-        /// 文の id。
-        sentence: String,
-    },
+    SentenceTooLong { chapter: String, sentence: String },
     /// リクエストの合成の結果がない。
     MissingResponse(String),
     /// 合成の結果を読めない。
-    InvalidResponse {
-        /// リクエストの名前。
-        request: String,
-        /// 読めない理由。
-        reason: String,
-    },
+    InvalidResponse { request: String, reason: String },
     /// 合成の結果に、文の `<mark>` の時刻がない。
-    MissingMark {
-        /// リクエストの名前。
-        request: String,
-        /// `<mark>` の名前。
-        mark: String,
-    },
+    MissingMark { request: String, mark: String },
     /// 文の区間の終わりが始まりより後でない。
     EmptyClip {
-        /// リクエストの名前。
         request: String,
         /// 文の id。
         mark: String,

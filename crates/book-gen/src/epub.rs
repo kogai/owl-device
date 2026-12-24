@@ -6,14 +6,17 @@ use zip::{CompressionMethod, ZipWriter};
 
 use crate::aozora::{Book, Chapter, ParagraphKind, Segment, Sentence};
 use crate::ssml::{SynthesisRequest, END_MARK};
-use crate::{chapter_name, escape, sentence_id, Error, Synthesis};
+use crate::{chapter_name, escape, sentence_id, AudioFormat, Error, Synthesis};
 
-const MP3_FILE_EXTENSION: &str = "mp3";
 const SMIL_FILE_EXTENSION: &str = "smil";
 const SMIL_NAMESPACE: &str = "http://www.w3.org/ns/SMIL";
+const OPS_NAMESPACE: &str = "http://www.idpf.org/2007/ops";
+const XHTML_MEDIA_TYPE: &str = "application/xhtml+xml";
 
-/// EPUB の中で、パッケージの文書・XHTML・SMIL・mp3 を平らに置くフォルダ。
-/// 機器は SMIL の `audio` の `src` を、本のフォルダの直下のファイルとしてだけ解決するので、フォルダを分けない。
+/// EPUB の中で、パッケージの文書・XHTML・SMIL・音声を平らに置くフォルダ。
+/// 読み上げの機器（kogai/owl-goes-hoot）は、その main の `device/core/src/book_file.rs` の `BookFilePath::resolve` のとおり、
+/// SMIL の `audio` の `src` を本のフォルダの直下のファイルとしてだけ解決するので、フォルダを分けない。
+/// 作った EPUB をその機器が読めるかは、このリポジトリでは確かめていない。
 const CONTENT_DIR: &str = "EPUB";
 const PACKAGE_FILE: &str = "package.opf";
 const NAV_FILE: &str = "nav.xhtml";
@@ -22,6 +25,7 @@ const LANGUAGE: &str = "ja";
 /// 合成の結果 1 つから取り出した音声と、文ごとの区間。
 struct Synthesized {
     audio: Vec<u8>,
+    format: AudioFormat,
     /// 文の id と、区間の始まりと終わり（ミリ秒）。
     clips: Vec<(String, u32, u32)>,
 }
@@ -58,9 +62,10 @@ pub fn build_epub(
         let mut clips = Vec::new();
         for request in requests.iter().filter(|r| r.chapter == index) {
             let synthesized = synthesized(request, syntheses)?;
-            let audio = format!("{}.{MP3_FILE_EXTENSION}", request.name);
+            let format = synthesized.format;
+            let audio = format!("{}.{}", request.name, format.file_extension());
             put(&content(&audio), &synthesized.audio, stored)?;
-            manifest.push(item(&request.name, &audio, "audio/mpeg", ""));
+            manifest.push(item(&request.name, &audio, format.media_type(), ""));
             clips.extend(
                 synthesized
                     .clips
@@ -68,7 +73,7 @@ pub fn build_epub(
                     .map(|(id, begin, end)| (id, audio.clone(), begin, end)),
             );
         }
-        let xhtml = format!("{name}.xhtml");
+        let xhtml = chapter_xhtml_file(index);
         let smil = format!("{name}.{SMIL_FILE_EXTENSION}");
         let smil_id = format!("{name}-smil");
         put(
@@ -84,7 +89,7 @@ pub fn build_epub(
         manifest.push(item(
             &name,
             &xhtml,
-            "application/xhtml+xml",
+            XHTML_MEDIA_TYPE,
             &format!(" media-overlay=\"{smil_id}\""),
         ));
         manifest.push(item(&smil_id, &smil, "application/smil+xml", ""));
@@ -101,6 +106,10 @@ pub fn build_epub(
 
 fn zip_error(e: zip::result::ZipError) -> Error {
     Error::Zip(e.to_string())
+}
+
+fn chapter_xhtml_file(chapter: usize) -> String {
+    format!("{}.xhtml", chapter_name(chapter))
 }
 
 fn content(file: &str) -> String {
@@ -146,6 +155,7 @@ fn synthesized(
     }
     Ok(Synthesized {
         audio: synthesis.audio.clone(),
+        format: synthesis.format,
         clips,
     })
 }
@@ -169,7 +179,7 @@ fn container_xml() -> String {
 fn xhtml_document(title: &str, body: &str) -> String {
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html>\n\
-<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\" xml:lang=\"{LANGUAGE}\" lang=\"{LANGUAGE}\">\n\
+<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"{OPS_NAMESPACE}\" xml:lang=\"{LANGUAGE}\" lang=\"{LANGUAGE}\">\n\
 <head><meta charset=\"UTF-8\"/><title>{}</title></head>\n<body>\n{body}</body>\n</html>\n",
         escape(title)
     )
@@ -218,7 +228,7 @@ fn sentence_xhtml(sentence: &Sentence) -> String {
 fn smil_document(xhtml: &str, clips: &[(String, String, u32, u32)]) -> String {
     let mut out = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-<smil xmlns=\"{SMIL_NAMESPACE}\" xmlns:epub=\"http://www.idpf.org/2007/ops\" version=\"3.0\">\n<body>\n\
+<smil xmlns=\"{SMIL_NAMESPACE}\" xmlns:epub=\"{OPS_NAMESPACE}\" version=\"3.0\">\n<body>\n\
 <seq epub:textref=\"{xhtml}\" epub:type=\"chapter\">\n"
     );
     for (id, audio, begin, end) in clips {
@@ -236,8 +246,8 @@ fn nav_xhtml(book: &Book) -> String {
     let mut body = String::from("<nav epub:type=\"toc\">\n<ol>\n");
     for (index, chapter) in book.chapters.iter().enumerate() {
         body.push_str(&format!(
-            "<li><a href=\"{}.xhtml\">{}</a></li>\n",
-            chapter_name(index),
+            "<li><a href=\"{}\">{}</a></li>\n",
+            chapter_xhtml_file(index),
             escape(&chapter.title)
         ));
     }
@@ -275,7 +285,7 @@ fn package_opf(
 <package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" unique-identifier=\"book-id\" xml:lang=\"{LANGUAGE}\">\n\
 <metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\n{metadata}</metadata>\n\
 <manifest>\n{}\n{}\n</manifest>\n<spine>\n{spine}</spine>\n</package>\n",
-        item("nav", NAV_FILE, "application/xhtml+xml", " properties=\"nav\""),
+        item("nav", NAV_FILE, XHTML_MEDIA_TYPE, " properties=\"nav\""),
         manifest.join("\n")
     )
 }

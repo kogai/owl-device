@@ -5,12 +5,14 @@ use serde_json::{json, Value};
 
 use crate::aozora::Book;
 use crate::ssml::{pack, Dialect, SynthesisRequest};
-use crate::{escape, Error, Synthesis};
+use crate::{escape, AudioFormat, Error, Synthesis};
 
 /// Google Cloud TTS が 1 回のリクエストで受ける SSML の長さの上限（バイト）。タグも数に入る。
-/// 出典は Cloud Text-to-Speech の「Quotas and limits」の頁（https://cloud.google.com/text-to-speech/quotas）。
-/// この環境からは頁を読めず、値は記憶によるもので、照らし合わせていない。
+/// 値は Cloud Text-to-Speech の「Quotas and limits」の頁（https://cloud.google.com/text-to-speech/quotas）で確かめていない。
 pub const GOOGLE_SSML_MAX_BYTES: usize = 5_000;
+
+/// Google Cloud TTS に合成させる音声の形式。
+const GOOGLE_AUDIO_FORMAT: AudioFormat = AudioFormat::Mp3;
 
 /// 読み上げの声の言語。
 const VOICE_LANGUAGE: &str = "ja-JP";
@@ -35,10 +37,17 @@ pub fn google_request_body(request: &SynthesisRequest) -> String {
     json!({
         "input": { "ssml": request.ssml },
         "voice": { "languageCode": VOICE_LANGUAGE },
-        "audioConfig": { "audioEncoding": "MP3" },
+        "audioConfig": { "audioEncoding": audio_encoding(GOOGLE_AUDIO_FORMAT) },
         "enableTimePointing": ["SSML_MARK"],
     })
     .to_string()
+}
+
+/// 音声の形式の、Google Cloud TTS の `AudioEncoding` での名前。
+fn audio_encoding(format: AudioFormat) -> &'static str {
+    match format {
+        AudioFormat::Mp3 => "MP3",
+    }
 }
 
 /// リクエスト `request` への Google Cloud TTS の応答の JSON から、音声（`audioContent`）と、
@@ -64,5 +73,9 @@ pub fn parse_google_response(request: &str, text: &str) -> Result<Synthesis, Err
         let seconds = point["timeSeconds"].as_f64().unwrap_or(0.0);
         marks.insert(mark.to_string(), (seconds * 1000.0).round() as u32);
     }
-    Ok(Synthesis { audio, marks })
+    Ok(Synthesis {
+        audio,
+        format: GOOGLE_AUDIO_FORMAT,
+        marks,
+    })
 }
