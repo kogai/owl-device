@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/book-gen"]
+resolver = "2"

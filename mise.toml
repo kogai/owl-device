@@ -2,3 +2,4 @@
 [tools]
 terraform = "1.17.3"
 task = "3.55.0"
+rust = { version = "1.100.1", components = "rustfmt,clippy" }

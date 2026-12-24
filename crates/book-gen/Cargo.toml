@@ -1,0 +1,17 @@
+[package]
+name = "book-gen"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+base64 = "0.22"
+# 青空文庫のテキストは Shift_JIS で配られる。
+encoding_rs = "0.8"
+serde_json = "1"
+# 青空文庫の zip を読み、EPUB の zip を書く。どちらも Deflate か無圧縮なので、Deflate のほかの機能を外す。
+zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[dev-dependencies]
+# 作った EPUB の XHTML・OPF・SMIL が XML として読めることと、その中身を確かめる。
+roxmltree = "=0.21.3"
