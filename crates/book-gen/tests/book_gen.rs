@@ -553,6 +553,47 @@ fn paragraph_with_an_unclosed_bracket_is_split_without_counting_brackets() {
     );
 }
 
+#[test]
+fn ruby_without_bar_covers_the_run_of_one_character_class_before_it() {
+    let book = parse_aozora(
+        "題\n著\n\n　僕はコーヒー《珈琲》とWiki《ウィキ》とＡＢ《エービー》を書いた。\n　空は、もや《靄》に包まれた市ヶ谷《いちがや》だった。\n",
+    );
+    let sentences: Vec<&Sentence> = book.chapters[0].sentences().collect();
+    assert_eq!(
+        sentences[0].0,
+        [
+            text("僕は"),
+            ruby("コーヒー", "珈琲"),
+            text("と"),
+            ruby("Wiki", "ウィキ"),
+            text("と"),
+            ruby("ＡＢ", "エービー"),
+            text("を書いた。"),
+        ]
+    );
+    assert_eq!(
+        sentences[1].0,
+        [
+            text("空は、"),
+            ruby("もや", "靄"),
+            text("に包まれた"),
+            ruby("市ヶ谷", "いちがや"),
+            text("だった。"),
+        ]
+    );
+}
+
+#[test]
+fn text_after_the_end_of_body_note_is_not_body() {
+    let book = parse_aozora("題\n著\n\n　本文である。\n［＃本文終わり］\n　記載事項である。\n");
+    let sentences: Vec<String> = book
+        .chapters
+        .iter()
+        .flat_map(|c| c.sentences().map(Sentence::plain))
+        .collect();
+    assert_eq!(sentences, ["本文である。"]);
+}
+
 /// `request` の応答の、`mark` の timepoint の時刻を `seconds` にする。
 fn set_mark_time(responses: &mut HashMap<String, String>, request: &str, mark: &str, seconds: f64) {
     let mut json: Value = serde_json::from_str(&responses[request]).unwrap();

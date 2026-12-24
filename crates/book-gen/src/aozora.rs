@@ -122,6 +122,8 @@ const GAIJI_SYMBOL: char = '※';
 const LEGEND_RULE: &str = "-----";
 /// 底本の情報の行の頭。ここから後は本文でない。
 const COLOPHON: &str = "底本：";
+/// 底本の情報のないテキストで、本文の終わりを示す注記。
+const END_OF_BODY: &str = "［＃本文終わり］";
 /// 文の区切りにする文字。
 const TERMINATORS: &[char] = &['。', '！', '？', '!', '?'];
 /// 括弧の開きと閉じ。括弧の中では文を区切らない。
@@ -136,9 +138,8 @@ const BREAK_MARKS: &[char] = &['＊', '*', '○', '◇', '◆', '□', '■', '�
 /// 見出しの注記は「注記一覧　見出し」（https://www.aozora.gr.jp/annotation/heading.html）に、
 /// ルビと `｜` は「注記一覧　その他」のルビの項（https://www.aozora.gr.jp/annotation/etc.html#ruby）に、
 /// 外字の `U+XXXX` の注記とくの字点は「注記一覧　外字」（https://www.aozora.gr.jp/annotation/external_character.html）に、
-/// `底本：` から後を本文としないことは「注記一覧　青空文庫を越えた利用から」（https://www.aozora.gr.jp/annotation/extra.html#end_annotation）に照らした。
-/// ルビの項は、`｜` のないルビを、漢字のほか平仮名・片仮名・アルファベットのどれか一つの文字種だけの並びにも付けるとするが、ここでは漢字の並びにだけ付ける。
-/// `［＃本文終わり］` の注記は扱わない。凡例の区切りの行、注記のない字下げの見出し、記号だけの区切りの行の扱いは、注記一覧と照らし合わせていない。
+/// `底本：` か `［＃本文終わり］` から後を本文としないことは「注記一覧　青空文庫を越えた利用から」（https://www.aozora.gr.jp/annotation/extra.html#end_annotation）に照らした。
+/// 凡例の区切りの行、注記のない字下げの見出し、記号だけの区切りの行の扱いは、注記一覧と照らし合わせていない。
 pub fn parse_aozora(text: &str) -> Book {
     let lines: Vec<&str> = text.lines().collect();
     let header_end = lines
@@ -170,7 +171,7 @@ pub fn parse_aozora(text: &str) -> Book {
         chapters: Vec::new(),
         dropped_gaiji: 0,
     };
-    for line in body.take_while(|l| !l.starts_with(COLOPHON)) {
+    for line in body.take_while(|l| !l.starts_with(COLOPHON) && !l.starts_with(END_OF_BODY)) {
         match run_in_heading(line) {
             Some((heading, level, rest)) => {
                 push_paragraph(&mut book, heading, level);
@@ -344,7 +345,7 @@ fn segments(line: &str, dropped_gaiji: &mut usize) -> Vec<Segment> {
             '《' => {
                 let (reading, after) = rest.split_once('》').unwrap_or((rest, ""));
                 rest = after;
-                let start = ruby_start.take().unwrap_or_else(|| kanji_run_start(&text));
+                let start = ruby_start.take().unwrap_or_else(|| ruby_base_start(&text));
                 let base = text.split_off(start);
                 if base.is_empty() {
                     continue;
@@ -376,22 +377,48 @@ fn unicode_of_note(note: &str) -> Option<char> {
     char::from_u32(u32::from_str_radix(&hex, 16).ok()?)
 }
 
-/// `text` の終わりに続く漢字の並びの始まりのバイトの位置。`｜` のないルビは、この並びに付く。
-fn kanji_run_start(text: &str) -> usize {
-    text.char_indices()
-        .rev()
-        .take_while(|(_, c)| is_kanji(*c))
-        .last()
-        .map_or(text.len(), |(i, _)| i)
+/// `｜` のないルビが付く文字種。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CharClass {
+    Kanji,
+    Hiragana,
+    Katakana,
+    Alphabet,
 }
 
-fn is_kanji(c: char) -> bool {
-    matches!(c,
+/// `text` の終わりに続く、同じ文字種の並びの始まりのバイトの位置。`｜` のないルビは、この並びに付く。
+fn ruby_base_start(text: &str) -> usize {
+    let mut chars = text.char_indices().rev();
+    let Some((last, class)) = chars.next().and_then(|(i, c)| Some((i, char_class(c)?))) else {
+        return text.len();
+    };
+    chars
+        .take_while(|(_, c)| char_class(*c) == Some(class))
+        .last()
+        .map_or(last, |(i, _)| i)
+}
+
+/// 文字の文字種。注記一覧のルビの項のとおり、「仝々〆〇ヶ」を漢字にし、平仮名と片仮名を別の文字種にする。
+/// アクセント付きの欧文の文字も、`｜` なしでルビを付けるとあるので、アルファベットにする。
+/// 長音符の「ー」を片仮名にすることは、注記一覧に書かれておらず、片仮名の語の中で使うことからの推測である。
+fn char_class(c: char) -> Option<CharClass> {
+    match c {
         '\u{3400}'..='\u{4DBF}'
         | '\u{4E00}'..='\u{9FFF}'
         | '\u{F900}'..='\u{FAFF}'
         | '\u{20000}'..='\u{3FFFF}'
-        | '々' | '〆' | '〇' | 'ヶ')
+        | '々'
+        | '〆'
+        | '〇'
+        | 'ヶ' => Some(CharClass::Kanji),
+        '\u{3041}'..='\u{3096}' | 'ゝ' | 'ゞ' => Some(CharClass::Hiragana),
+        '\u{30A1}'..='\u{30FA}' | 'ー' | 'ヽ' | 'ヾ' | '\u{31F0}'..='\u{31FF}' => {
+            Some(CharClass::Katakana)
+        }
+        'A'..='Z' | 'a'..='z' | 'Ａ'..='Ｚ' | 'ａ'..='ｚ' => Some(CharClass::Alphabet),
+        '\u{00C0}'..='\u{024F}' if c != '×' && c != '÷' => Some(CharClass::Alphabet),
+        _ => None,
+    }
 }
 
 /// 段落を文に分ける。文を終える文字のあとに続く閉じ括弧と文を終える文字は、その文に含める。
