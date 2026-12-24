@@ -16,7 +16,8 @@ pub struct Book {
     pub dropped_gaiji: usize,
 }
 
-/// 本文の章。章の見出し（大見出しか中見出しの注記の付いた行か、全角の空白 3 つ以上で字下げした行）で始まる。
+/// 本文の章。章の見出し（大見出しか中見出しの注記の付いた行か、行の頭の大か中の同行見出しか窓見出しか、
+/// 全角の空白 3 つ以上で字下げした行）で始まる。
 /// 本文の段落より前に見出しが続くときは、後の見出しを同じ章の中の見出しにする。
 /// 最初の見出しより前に本文があれば、題名を見出しにした章にする。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,7 +35,7 @@ impl Chapter {
     }
 }
 
-/// 本文の 1 行にあたる段落。
+/// 本文の 1 行にあたる段落。行の頭に同行見出しか窓見出しのある行は、見出しと本文の 2 つの段落にする。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Paragraph {
     pub kind: ParagraphKind,
@@ -170,66 +171,72 @@ pub fn parse_aozora(text: &str) -> Book {
         dropped_gaiji: 0,
     };
     for line in body.take_while(|l| !l.starts_with(COLOPHON)) {
-        let mut level = line_level(line);
-        if level == Level::Break {
-            if book.chapters.is_empty() {
-                book.chapters.push(Chapter {
-                    title: book.title.clone(),
-                    paragraphs: Vec::new(),
-                });
+        match run_in_heading(line) {
+            Some((heading, level, rest)) => {
+                push_paragraph(&mut book, heading, level);
+                push_paragraph(&mut book, rest, Level::Body);
             }
-            let chapter = book.chapters.last_mut().expect("章は上で足した");
-            chapter.paragraphs.push(Paragraph {
-                kind: ParagraphKind::Break,
-                sentences: Vec::new(),
-            });
-            continue;
+            None => push_paragraph(&mut book, line, line_level(line)),
         }
-        let segments = segments(
-            &line.replace("／″＼", "〴〵").replace("／＼", "〳〵"),
-            &mut book.dropped_gaiji,
-        );
-        let sentences = if level == Level::Body {
-            split_sentences(segments)
-        } else {
-            sentence(segments).into_iter().collect()
-        };
-        if sentences.is_empty() {
-            continue;
-        }
-        let only_headings = book.chapters.last().is_some_and(|c| {
-            c.paragraphs
-                .iter()
-                .all(|p| p.kind == ParagraphKind::Heading)
-        });
-        if level == Level::Chapter && only_headings {
-            level = Level::Section;
-        }
-        if level == Level::Chapter {
-            book.chapters.push(Chapter {
-                title: sentences.iter().map(Sentence::plain).collect(),
-                paragraphs: Vec::new(),
-            });
-        } else if book.chapters.is_empty() {
-            book.chapters.push(Chapter {
-                title: book.title.clone(),
-                paragraphs: Vec::new(),
-            });
-        }
-        let chapter = book.chapters.last_mut().expect("章は上で足した");
-        chapter.paragraphs.push(Paragraph {
-            kind: if level == Level::Body {
-                ParagraphKind::Body
-            } else {
-                ParagraphKind::Heading
-            },
-            sentences,
-        });
     }
     book
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// 1 行を `level` の段落にして、本の終わりの章に足す。
+fn push_paragraph(book: &mut Book, line: &str, mut level: Level) {
+    if level == Level::Break {
+        // 区切りは前後の段落の間を示すので、本文の前では捨てる。
+        if let Some(chapter) = book.chapters.last_mut() {
+            chapter.paragraphs.push(Paragraph {
+                kind: ParagraphKind::Break,
+                sentences: Vec::new(),
+            });
+        }
+        return;
+    }
+    let segments = segments(
+        &line.replace("／″＼", "〴〵").replace("／＼", "〳〵"),
+        &mut book.dropped_gaiji,
+    );
+    let sentences = if level == Level::Body {
+        split_sentences(segments)
+    } else {
+        sentence(segments).into_iter().collect()
+    };
+    if sentences.is_empty() {
+        return;
+    }
+    let only_headings = book.chapters.last().is_some_and(|c| {
+        c.paragraphs
+            .iter()
+            .all(|p| p.kind == ParagraphKind::Heading)
+    });
+    if level == Level::Chapter && only_headings {
+        level = Level::Section;
+    }
+    if level == Level::Chapter {
+        book.chapters.push(Chapter {
+            title: sentences.iter().map(Sentence::plain).collect(),
+            paragraphs: Vec::new(),
+        });
+    } else if book.chapters.is_empty() {
+        book.chapters.push(Chapter {
+            title: book.title.clone(),
+            paragraphs: Vec::new(),
+        });
+    }
+    let chapter = book.chapters.last_mut().expect("章は上で足した");
+    chapter.paragraphs.push(Paragraph {
+        kind: if level == Level::Body {
+            ParagraphKind::Body
+        } else {
+            ParagraphKind::Heading
+        },
+        sentences,
+    });
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Level {
     Chapter,
     Section,
@@ -238,25 +245,76 @@ enum Level {
 }
 
 fn line_level(line: &str) -> Level {
-    let notes: Vec<&str> = line
-        .split(NOTE_OPEN)
-        .skip(1)
-        .filter_map(|rest| rest.split_once(NOTE_CLOSE).map(|(note, _)| note))
-        .collect();
-    if notes
-        .iter()
-        .any(|n| n.contains("大見出し") || n.contains("中見出し"))
-    {
-        Level::Chapter
-    } else if notes.iter().any(|n| n.contains("小見出し")) {
-        Level::Section
+    let heading = notes(line)
+        .map(|(_, _, note)| note_kind(note))
+        .filter(|kind| !is_run_in(kind))
+        .filter_map(heading_level)
+        .min();
+    if let Some(level) = heading {
+        level
     } else if line.trim().chars().all(|c| BREAK_MARKS.contains(&c)) && !line.trim().is_empty() {
         Level::Break
-    } else if line.starts_with(HEADING_INDENT) && notes.is_empty() && !line.contains(TERMINATORS) {
+    } else if line.starts_with(HEADING_INDENT)
+        && notes(line).next().is_none()
+        && !line.contains(TERMINATORS)
+    {
         Level::Chapter
     } else {
         Level::Body
     }
+}
+
+/// 行の注記を、注記の始まりと終わりのバイトの位置と、`［＃` と `］` の間の文字列にして、行の順に返す。
+fn notes(line: &str) -> impl Iterator<Item = (usize, usize, &str)> {
+    line.match_indices(NOTE_OPEN).filter_map(move |(start, _)| {
+        let inner = start + NOTE_OPEN.len();
+        let len = line[inner..].find(NOTE_CLOSE)?;
+        let end = inner + len + NOTE_CLOSE.len_utf8();
+        Some((start, end, &line[inner..inner + len]))
+    })
+}
+
+/// 注記の種類。`「X」は中見出し` のような、前の文字列 X に付ける注記では `」は` より後を返す。
+fn note_kind(note: &str) -> &str {
+    note.rsplit_once("」は").map_or(note, |(_, kind)| kind)
+}
+
+/// 見出しの下に本文が同じ行で続く、同行見出しか窓見出しの注記の種類か。
+fn is_run_in(kind: &str) -> bool {
+    kind.starts_with("同行") || kind.starts_with("窓")
+}
+
+fn heading_level(kind: &str) -> Option<Level> {
+    if kind.contains("大見出し") || kind.contains("中見出し") {
+        Some(Level::Chapter)
+    } else if kind.contains("小見出し") {
+        Some(Level::Section)
+    } else {
+        None
+    }
+}
+
+/// 行の頭にある同行見出しか窓見出しを、見出しの部分・その段・行の残りに分ける。
+/// 行の中ほどにある見出しは、章を分けると文の途中で章が変わるので、`None` を返して本文にする。
+fn run_in_heading(line: &str) -> Option<(&str, Level, &str)> {
+    let (start, end, note) = notes(line).find(|(_, _, note)| {
+        let kind = note_kind(note);
+        // 開始／終了型の注記では、終わりの注記で見出しの範囲が決まる。
+        is_run_in(kind) && (kind != *note || kind.ends_with("終わり"))
+    })?;
+    let level = heading_level(note_kind(note))?;
+    let heading = &line[..end];
+    let plain = |text: &str| Sentence(segments(text, &mut 0)).plain();
+    let at_line_head = match note.rsplit_once("」は") {
+        Some((target, _)) => plain(heading).trim() == target.strip_prefix('「')?,
+        None => {
+            let open = format!("{NOTE_OPEN}{}{NOTE_CLOSE}", note.strip_suffix("終わり")?);
+            plain(&line[..line[..start].rfind(&open)?])
+                .trim()
+                .is_empty()
+        }
+    };
+    at_line_head.then_some((heading, level, &line[end..]))
 }
 
 /// 1 行の注記を除き、外字を直し、ルビを分ける。

@@ -8,8 +8,8 @@ use std::io::{Cursor, Write};
 
 use book_gen::{
     build_epub, google_request_body, google_requests, parse_aozora, parse_google_response,
-    read_aozora_zip, Book, Error, ParagraphKind, Segment, Sentence, Synthesis, SynthesisRequest,
-    END_MARK, GOOGLE_SSML_MAX_BYTES,
+    read_aozora_zip, Book, Chapter, Error, Paragraph, ParagraphKind, Segment, Sentence, Synthesis,
+    SynthesisRequest, END_MARK, GOOGLE_SSML_MAX_BYTES,
 };
 use common::{entry, entry_bytes, fake_response, marks, open_epub, smil_pars, Par};
 use serde_json::{json, Value};
@@ -420,4 +420,116 @@ fn google_response_without_audio_is_invalid() {
         parse_google_response("chapter-001-001", &text),
         Err(Error::InvalidResponse { request, .. }) if request == "chapter-001-001"
     ));
+}
+
+#[test]
+fn break_before_the_first_chapter_is_dropped() {
+    let book = parse_aozora(
+        "題\n著\n\n＊＊＊\n［＃大見出し］第一章［＃大見出し終わり］\n　本文である。\n",
+    );
+    let titles: Vec<&str> = book.chapters.iter().map(|c| c.title.as_str()).collect();
+    assert_eq!(titles, ["第一章"]);
+    let kinds: Vec<ParagraphKind> = book.chapters[0].paragraphs.iter().map(|p| p.kind).collect();
+    assert_eq!(kinds, [ParagraphKind::Heading, ParagraphKind::Body]);
+}
+
+#[test]
+fn chapter_without_sentences_is_left_out_of_the_epub() {
+    let mut book = parse_aozora(SOURCE);
+    book.chapters.insert(
+        1,
+        Chapter {
+            title: "空の章".into(),
+            paragraphs: vec![Paragraph {
+                kind: ParagraphKind::Break,
+                sentences: Vec::new(),
+            }],
+        },
+    );
+    let (_, bytes) = epub_with_fake_responses(&book);
+    let mut epub = open_epub(bytes);
+    assert!(epub.index_for_name("EPUB/chapter-002.xhtml").is_none());
+    assert!(epub.index_for_name("EPUB/chapter-002.smil").is_none());
+
+    let opf = entry(&mut epub, "EPUB/package.opf");
+    let doc = roxmltree::Document::parse(&opf).unwrap();
+    let spine: Vec<&str> = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("itemref"))
+        .map(|n| n.attribute("idref").unwrap())
+        .collect();
+    assert_eq!(spine, ["chapter-001", "chapter-003", "chapter-004"]);
+    assert!(!opf.contains("chapter-002"));
+
+    let nav = entry(&mut epub, "EPUB/nav.xhtml");
+    let nav = xhtml_document(&nav);
+    let links: Vec<&str> = nav
+        .descendants()
+        .filter(|n| n.has_tag_name("a"))
+        .map(|n| n.attribute("href").unwrap())
+        .collect();
+    assert_eq!(
+        links,
+        [
+            "chapter-001.xhtml",
+            "chapter-003.xhtml",
+            "chapter-004.xhtml"
+        ]
+    );
+}
+
+/// 見出しのあとに同じ行で本文が続く、同行見出しと窓見出しの注記を持つテキスト。
+const RUN_IN_HEADING_SOURCE: &str = "\
+題
+著
+
+［＃大見出し］一［＃大見出し終わり］
+　前の文である。
+二［＃「二」は同行中見出し］　海へ行った。山へ行った。
+［＃１字下げ］浜辺《はまべ》［＃「浜辺」は窓小見出し］　波を見た。
+［＃同行中見出し］三［＃同行中見出し終わり］　雨だ。
+　港に着く。岬［＃「岬」は窓中見出し］　を見た。
+";
+
+#[test]
+fn run_in_heading_heads_only_its_target_and_the_rest_of_the_line_is_body() {
+    let book = parse_aozora(RUN_IN_HEADING_SOURCE);
+    let titles: Vec<&str> = book.chapters.iter().map(|c| c.title.as_str()).collect();
+    assert_eq!(titles, ["一", "二", "三"]);
+
+    let paragraphs = |chapter: usize| -> Vec<(ParagraphKind, Vec<String>)> {
+        book.chapters[chapter]
+            .paragraphs
+            .iter()
+            .map(|p| (p.kind, p.sentences.iter().map(Sentence::plain).collect()))
+            .collect()
+    };
+    let strings = |s: &[&str]| s.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        paragraphs(1),
+        [
+            (ParagraphKind::Heading, strings(&["二"])),
+            (
+                ParagraphKind::Body,
+                strings(&["海へ行った。", "山へ行った。"])
+            ),
+            (ParagraphKind::Heading, strings(&["浜辺"])),
+            (ParagraphKind::Body, strings(&["波を見た。"])),
+        ]
+    );
+    assert_eq!(
+        book.chapters[1].paragraphs[2].sentences[0].0,
+        [ruby("浜辺", "はまべ")]
+    );
+    assert_eq!(
+        paragraphs(2),
+        [
+            (ParagraphKind::Heading, strings(&["三"])),
+            (ParagraphKind::Body, strings(&["雨だ。"])),
+            (
+                ParagraphKind::Body,
+                strings(&["港に着く。", "岬　を見た。"])
+            ),
+        ]
+    );
 }

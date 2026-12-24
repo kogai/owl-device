@@ -33,6 +33,7 @@ struct Synthesized {
 /// 本と、そのリクエストごとの合成の結果から、Media Overlays の付いた EPUB 3 の zip を作る。
 /// `syntheses` は、リクエストの名前から、そのリクエストの合成の結果を引く。
 /// 文の区間は、その文の `<mark>` の時刻から、次の文の `<mark>`（最後の文では `END_MARK`）の時刻までとする。
+/// 文を持たない章は EPUB に入れない。
 /// `modified` は OPF の `dcterms:modified` の値（`CCYY-MM-DDThh:mm:ssZ`）である。
 pub fn build_epub(
     book: &Book,
@@ -57,7 +58,7 @@ pub fn build_epub(
 
     let mut manifest = Vec::new();
     let mut durations = Vec::new();
-    for (index, chapter) in book.chapters.iter().enumerate() {
+    for (index, chapter) in spoken_chapters(book) {
         let name = chapter_name(index);
         let mut clips = Vec::new();
         for request in requests.iter().filter(|r| r.chapter == index) {
@@ -106,6 +107,14 @@ pub fn build_epub(
 
 fn zip_error(e: zip::result::ZipError) -> Error {
     Error::Zip(e.to_string())
+}
+
+/// 文を 1 つ以上持つ章を、本の中の番号とともに返す。
+fn spoken_chapters(book: &Book) -> impl Iterator<Item = (usize, &Chapter)> {
+    book.chapters
+        .iter()
+        .enumerate()
+        .filter(|(_, chapter)| chapter.sentences().next().is_some())
 }
 
 fn chapter_xhtml_file(chapter: usize) -> String {
@@ -244,7 +253,7 @@ fn smil_document(xhtml: &str, clips: &[(String, String, u32, u32)]) -> String {
 
 fn nav_xhtml(book: &Book) -> String {
     let mut body = String::from("<nav epub:type=\"toc\">\n<ol>\n");
-    for (index, chapter) in book.chapters.iter().enumerate() {
+    for (index, chapter) in spoken_chapters(book) {
         body.push_str(&format!(
             "<li><a href=\"{}\">{}</a></li>\n",
             chapter_xhtml_file(index),
@@ -277,8 +286,8 @@ fn package_opf(
             clock(*ms)
         ));
     }
-    let spine: String = (0..book.chapters.len())
-        .map(|i| format!("<itemref idref=\"{}\"/>\n", chapter_name(i)))
+    let spine: String = spoken_chapters(book)
+        .map(|(i, _)| format!("<itemref idref=\"{}\"/>\n", chapter_name(i)))
         .collect();
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
