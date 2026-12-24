@@ -4,11 +4,10 @@
 mod common;
 
 use std::fs;
-use std::io::{Cursor, Write};
 use std::path::PathBuf;
 
 use book_gen::{build_book, google_request_body, google_requests, parse_aozora, Error, GoogleTts};
-use common::{entry, entry_bytes, open_epub, smil_pars, FakeTts, Reply};
+use common::{entry, entry_bytes, open_epub, smil_pars, zip_of, FakeTts, Reply};
 
 /// 章が 3 つあり、合成のリクエストが 3 つになる架空の本。
 const SOURCE: &str = "\
@@ -40,15 +39,6 @@ const MODIFIED: &str = "2026-12-24T00:00:00Z";
 
 fn source_zip() -> Vec<u8> {
     zip_of(SOURCE)
-}
-
-fn zip_of(source: &str) -> Vec<u8> {
-    let (encoded, _, _) = encoding_rs::SHIFT_JIS.encode(source);
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    zip.start_file("book.txt", zip::write::SimpleFileOptions::default())
-        .unwrap();
-    zip.write_all(&encoded).unwrap();
-    zip.finish().unwrap().into_inner()
 }
 
 /// テストごとの、空の応答のフォルダ。

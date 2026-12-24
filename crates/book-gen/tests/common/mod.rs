@@ -47,6 +47,16 @@ fn response(audio: &[u8], timepoints: Vec<Value>) -> String {
     .to_string()
 }
 
+/// 青空文庫の配り方と同じく、Shift_JIS にした `source` を 1 つのテキストのファイルとして入れた zip。
+pub fn zip_of(source: &str) -> Vec<u8> {
+    let (encoded, _, _) = encoding_rs::SHIFT_JIS.encode(source);
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    zip.start_file("book.txt", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(&encoded).unwrap();
+    zip.finish().unwrap().into_inner()
+}
+
 pub type Epub = ZipArchive<Cursor<Vec<u8>>>;
 
 pub fn open_epub(bytes: Vec<u8>) -> Epub {
