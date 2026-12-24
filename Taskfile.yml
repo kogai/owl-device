@@ -5,21 +5,25 @@ env:
   CHECKPOINT_DISABLE: "1"
 
 tasks:
-  init:
+  infra:init:
+    dir: infra
     cmds:
       - terraform init
 
-  check:
-    deps: [init]
+  infra:check:
+    dir: infra
+    deps: [infra:init]
     cmds:
       - terraform fmt -check
       - terraform validate
 
-  apply:
-    deps: [init]
+  infra:apply:
+    dir: infra
+    deps: [infra:init]
     cmds:
       - terraform apply
 
-  key:
+  infra:key:
+    dir: infra
     cmds:
       - terraform output -raw texttospeech_api_key
