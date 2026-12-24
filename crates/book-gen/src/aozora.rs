@@ -395,7 +395,20 @@ fn is_kanji(c: char) -> bool {
 }
 
 /// 段落を文に分ける。文を終える文字のあとに続く閉じ括弧と文を終える文字は、その文に含める。
+/// 括弧の中では文を分けないが、段落の終わりまでに閉じない開き括弧があれば、括弧を数えずに分ける。
+/// 何段落も続く会話では、閉じ括弧を最後の段落にだけ置く書き方があり、括弧を数えると段落の残りが 1 文になるからである。
 fn split_sentences(segments: Vec<Segment>) -> Vec<Sentence> {
+    let (sentences, unclosed) = split_at_terminators(segments.clone(), true);
+    if unclosed {
+        split_at_terminators(segments, false).0
+    } else {
+        sentences
+    }
+}
+
+/// 段落を文を終える文字で分け、閉じていない開き括弧が残ったかとともに返す。
+/// `count_brackets` のときは、括弧の中では文を分けない。
+fn split_at_terminators(segments: Vec<Segment>, count_brackets: bool) -> (Vec<Sentence>, bool) {
     let mut sentences = Vec::new();
     let mut current = Vec::new();
     let mut text = String::new();
@@ -415,7 +428,7 @@ fn split_sentences(segments: Vec<Segment>) -> Vec<Sentence> {
                         depth += 1;
                     } else if CLOSERS.contains(&c) {
                         depth = depth.saturating_sub(1);
-                    } else if TERMINATORS.contains(&c) && depth == 0 {
+                    } else if TERMINATORS.contains(&c) && (depth == 0 || !count_brackets) {
                         ended = true;
                     }
                 }
@@ -436,7 +449,7 @@ fn split_sentences(segments: Vec<Segment>) -> Vec<Sentence> {
         current.push(Segment::Text(text));
     }
     sentences.extend(sentence(current));
-    sentences
+    (sentences, depth > 0)
 }
 
 /// 頭の空白を除いて文にする。空白しかなければ `None` を返す。

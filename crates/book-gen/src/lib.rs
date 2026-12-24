@@ -55,7 +55,7 @@ impl AudioFormat {
 pub enum Error {
     /// 青空文庫の zip を読めない。
     SourceZip(String),
-    /// 1 つの文だけで、合成のリクエストの上限（バイト数か読み上げる文字の数）を超える。
+    /// 1 つの文だけで、合成のリクエストのバイト数の上限を超える。
     SentenceTooLong { chapter: String, sentence: String },
     /// リクエストの合成の結果がない。
     MissingResponse(String),
@@ -63,8 +63,8 @@ pub enum Error {
     InvalidResponse { request: String, reason: String },
     /// 合成の結果に、文の `<mark>` の時刻がない。
     MissingMark { request: String, mark: String },
-    /// 文の区間の終わりが始まりより後でない。
-    EmptyClip {
+    /// 文の区間の終わりが始まりより前である。
+    ReversedClip {
         request: String,
         /// 文の id。
         mark: String,
@@ -88,8 +88,8 @@ impl fmt::Display for Error {
             Error::MissingMark { request, mark } => {
                 write!(f, "{request} の合成の結果に {mark} の時刻がない")
             }
-            Error::EmptyClip { request, mark } => {
-                write!(f, "{request} の {mark} の区間の長さが 0 である")
+            Error::ReversedClip { request, mark } => {
+                write!(f, "{request} の {mark} の区間の終わりが始まりより前である")
             }
             Error::Zip(reason) => write!(f, "EPUB を書けない：{reason}"),
         }

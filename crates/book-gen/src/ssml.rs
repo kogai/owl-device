@@ -27,8 +27,6 @@ pub(crate) struct Dialect {
     pub mark: fn(&str) -> String,
     /// SSML の全体のバイト数の上限。
     pub max_bytes: usize,
-    /// 読み上げる文字（ルビの付いた文字は読み方）の数の上限。
-    pub max_spoken_chars: usize,
 }
 
 /// 本を、章をまたがないリクエストに分ける。各リクエストが `dialect` の上限に収まるよう、文の切れ目で分ける。
@@ -41,25 +39,21 @@ pub(crate) fn pack(book: &Book, dialect: &Dialect) -> Result<Vec<SynthesisReques
         let first = requests.len();
         let mut ids = Vec::new();
         let mut body = String::new();
-        let mut spoken = 0;
         for (index, sentence) in c.sentences().enumerate() {
             let id = sentence_id(index);
             let part = (dialect.mark)(&id) + "<s>" + &sentence_ssml(sentence) + "</s>";
-            let chars = spoken_chars(sentence);
-            if part.len() > budget || chars > dialect.max_spoken_chars {
+            if part.len() > budget {
                 return Err(Error::SentenceTooLong {
                     chapter: chapter_name(chapter),
                     sentence: id,
                 });
             }
-            if body.len() + part.len() > budget || spoken + chars > dialect.max_spoken_chars {
+            if body.len() + part.len() > budget {
                 let index = requests.len() - first;
                 requests.push(request(chapter, index, &mut ids, &mut body, dialect, &tail));
-                spoken = 0;
             }
             ids.push(id);
             body.push_str(&part);
-            spoken += chars;
         }
         if !ids.is_empty() {
             let index = requests.len() - first;
@@ -83,17 +77,6 @@ fn request(
         sentence_ids: std::mem::take(ids),
         ssml: format!("{}{}{tail}", dialect.open, std::mem::take(body)),
     }
-}
-
-fn spoken_chars(sentence: &Sentence) -> usize {
-    sentence
-        .0
-        .iter()
-        .map(|s| match s {
-            Segment::Text(text) => text.chars().count(),
-            Segment::Ruby { reading, .. } => reading.chars().count(),
-        })
-        .sum()
 }
 
 /// 文を SSML にする。ルビは、読み方として `<sub>` の `alias` に渡す。

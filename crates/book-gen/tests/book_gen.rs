@@ -533,3 +533,87 @@ fn run_in_heading_heads_only_its_target_and_the_rest_of_the_line_is_body() {
         ]
     );
 }
+
+#[test]
+fn paragraph_with_an_unclosed_bracket_is_split_without_counting_brackets() {
+    let book = parse_aozora(
+        "題\n著\n\n　「一つ目の文である。二つ目の文である。\n　「三つ目。四つ目。」\n",
+    );
+    let paragraphs: Vec<Vec<String>> = book.chapters[0]
+        .paragraphs
+        .iter()
+        .map(|p| p.sentences.iter().map(Sentence::plain).collect())
+        .collect();
+    assert_eq!(
+        paragraphs,
+        [
+            vec!["「一つ目の文である。", "二つ目の文である。"],
+            vec!["「三つ目。四つ目。」"],
+        ]
+    );
+}
+
+/// `request` の応答の、`mark` の timepoint の時刻を `seconds` にする。
+fn set_mark_time(responses: &mut HashMap<String, String>, request: &str, mark: &str, seconds: f64) {
+    let mut json: Value = serde_json::from_str(&responses[request]).unwrap();
+    for point in json["timepoints"].as_array_mut().unwrap() {
+        if point["markName"] == mark {
+            point["timeSeconds"] = json!(seconds);
+        }
+    }
+    responses.insert(request.into(), json.to_string());
+}
+
+#[test]
+fn zero_length_clip_has_no_par_but_its_sentence_stays_in_the_xhtml() {
+    let book = parse_aozora(SOURCE);
+    let requests = google_requests(&book).unwrap();
+    let mut responses: HashMap<String, String> = requests
+        .iter()
+        .map(|r| (r.name.clone(), fake_response(&r.ssml, b"mp3", 1_000)))
+        .collect();
+    set_mark_time(&mut responses, "chapter-002-001", "s3", 3.0);
+    let bytes = build_epub(
+        &book,
+        &requests,
+        &syntheses(&responses),
+        "2026-12-14T00:00:00Z",
+    )
+    .unwrap();
+    let mut epub = open_epub(bytes);
+    let texts: Vec<String> = smil_pars(&entry(&mut epub, "EPUB/chapter-002.smil"))
+        .into_iter()
+        .map(|p| p.text)
+        .collect();
+    let expected: Vec<String> = [1, 2, 4, 5, 6, 7]
+        .iter()
+        .map(|i| format!("chapter-002.xhtml#s{i}"))
+        .collect();
+    assert_eq!(texts, expected);
+    let xhtml = entry(&mut epub, "EPUB/chapter-002.xhtml");
+    let doc = xhtml_document(&xhtml);
+    assert!(doc.descendants().any(|n| n.attribute("id") == Some("s3")));
+}
+
+#[test]
+fn clip_ending_before_it_begins_is_an_error() {
+    let book = parse_aozora(SOURCE);
+    let requests = google_requests(&book).unwrap();
+    let mut responses: HashMap<String, String> = requests
+        .iter()
+        .map(|r| (r.name.clone(), fake_response(&r.ssml, b"mp3", 1_000)))
+        .collect();
+    set_mark_time(&mut responses, "chapter-002-001", "s3", 3.5);
+    assert_eq!(
+        build_epub(
+            &book,
+            &requests,
+            &syntheses(&responses),
+            "2026-12-14T00:00:00Z"
+        ),
+        Err(Error::ReversedClip {
+            request: "chapter-002-001".into(),
+            mark: "s3".into(),
+        })
+    );
+}

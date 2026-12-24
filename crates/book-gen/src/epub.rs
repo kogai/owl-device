@@ -33,7 +33,7 @@ struct Synthesized {
 /// 本と、そのリクエストごとの合成の結果から、Media Overlays の付いた EPUB 3 の zip を作る。
 /// `syntheses` は、リクエストの名前から、そのリクエストの合成の結果を引く。
 /// 文の区間は、その文の `<mark>` の時刻から、次の文の `<mark>`（最後の文では `END_MARK`）の時刻までとする。
-/// 文を持たない章は EPUB に入れない。
+/// 区間の長さが 0 の文は、XHTML に置き、SMIL の `<par>` を作らない。文を持たない章は EPUB に入れない。
 /// `modified` は OPF の `dcterms:modified` の値（`CCYY-MM-DDThh:mm:ssZ`）である。
 pub fn build_epub(
     book: &Book,
@@ -154,13 +154,16 @@ fn synthesized(
     let mut clips = Vec::new();
     for (id, end_mark) in request.sentence_ids.iter().zip(ends) {
         let (begin, end) = (time(id)?, time(end_mark)?);
-        if end <= begin {
-            return Err(Error::EmptyClip {
+        if end < begin {
+            return Err(Error::ReversedClip {
                 request: name.clone(),
                 mark: id.clone(),
             });
         }
-        clips.push((id.clone(), begin, end));
+        // 記号だけの文のように声にならない文は、本全体を作れなくするより、強調だけを飛ばす。
+        if end > begin {
+            clips.push((id.clone(), begin, end));
+        }
     }
     Ok(Synthesized {
         audio: synthesis.audio.clone(),

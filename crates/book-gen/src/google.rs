@@ -27,7 +27,6 @@ pub fn google_requests(book: &Book) -> Result<Vec<SynthesisRequest>, Error> {
             close: "</speak>".into(),
             mark: |name| format!("<mark name=\"{}\"/>", escape(name)),
             max_bytes: GOOGLE_SSML_MAX_BYTES,
-            max_spoken_chars: usize::MAX,
         },
     )
 }
