@@ -4,6 +4,10 @@ env:
   # terraform が版の確かめに checkpoint-api.hashicorp.com へ問い合わせるのを止める。
   CHECKPOINT_DISABLE: "1"
 
+vars:
+  # 本ごとのフォルダ（<本の識別名>）を置き、その下に本文の zip、合成の応答、EPUB を置く。.gitignore でコミットから外す。
+  BOOKS_DIR: books
+
 tasks:
   infra:init:
     dir: infra
@@ -34,3 +38,29 @@ tasks:
       - mise exec -- cargo fmt --check
       - mise exec -- cargo clippy --all-targets -- -D warnings
       - mise exec -- cargo test
+
+  book:
+    desc: 青空文庫の本文の zip（SOURCE_URL）から、Google Cloud TTS で読み上げを合成した SMIL 付きの EPUB を作る。途中で止まったら、同じ引数で走らせ直すと保存済みの応答を使って続ける
+    requires:
+      vars: [SOURCE_URL]
+    vars:
+      # 本の識別名。渡さなければ、zip のファイル名から .zip を除いたものにする。
+      BOOK: '{{.BOOK | default (.SOURCE_URL | base | trimSuffix ".zip")}}'
+    deps:
+      - task: book:fetch
+        vars: { SOURCE_URL: '{{.SOURCE_URL}}', BOOK: '{{.BOOK}}' }
+    cmds:
+      - mise exec -- cargo run --release --quiet -p book-gen -- "{{.BOOKS_DIR}}/{{.BOOK}}/source.zip" "{{.BOOKS_DIR}}/{{.BOOK}}/responses" "{{.BOOKS_DIR}}/{{.BOOK}}/{{.BOOK}}.epub"
+
+  book:fetch:
+    internal: true
+    requires:
+      vars: [SOURCE_URL, BOOK]
+    env:
+      SOURCE_URL: '{{.SOURCE_URL}}'
+    status:
+      - test -f "{{.BOOKS_DIR}}/{{.BOOK}}/source.zip"
+    cmds:
+      - mkdir -p "{{.BOOKS_DIR}}/{{.BOOK}}"
+      - curl --fail --location --silent --show-error --output "{{.BOOKS_DIR}}/{{.BOOK}}/source.zip.part" "$SOURCE_URL"
+      - mv "{{.BOOKS_DIR}}/{{.BOOK}}/source.zip.part" "{{.BOOKS_DIR}}/{{.BOOK}}/source.zip"

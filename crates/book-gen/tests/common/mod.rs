@@ -1,8 +1,11 @@
-//! 統合テストが共に使う、SSML の `<mark>` の読み取り・合成の応答のまね・EPUB の読み取り。
+//! 統合テストが共に使う、SSML の `<mark>` の読み取り・EPUB の読み取り・Google Cloud TTS の偽のサーバー。
 
 #![allow(dead_code)]
 
-use std::io::{Cursor, Read};
+use std::io::{BufRead, BufReader, Cursor, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
+use std::thread;
 
 use base64::Engine;
 use serde_json::{json, Value};
@@ -78,4 +81,111 @@ pub fn smil_pars(smil: &str) -> Vec<Par> {
             }
         })
         .collect()
+}
+
+/// 偽のサーバーが受けた 1 つのリクエスト。
+#[derive(Debug, Clone)]
+pub struct Received {
+    pub method: String,
+    pub path: String,
+    pub api_key: Option<String>,
+    pub body: String,
+}
+
+/// 偽のサーバーの答え方。
+#[derive(Debug, Clone, Copy)]
+pub enum Reply {
+    /// SSML の `<mark>` に `step_ms` おきの時刻を返し、音声には SSML のバイト列を返す。
+    Synthesize { step_ms: u32 },
+    /// この状態の番号と、Google の形の誤りの JSON を返す。
+    Status(u16),
+    /// JSON として読めない本体を、200 で返す。
+    Garbage,
+}
+
+/// Google Cloud TTS の `text:synthesize` をまねる、127.0.0.1 の HTTP のサーバー。
+pub struct FakeTts {
+    /// `text:synthesize` の URL。
+    pub endpoint: String,
+    received: Arc<Mutex<Vec<Received>>>,
+}
+
+impl FakeTts {
+    /// `reply` は、受けたリクエストの番号（0 から）から答え方を決める。
+    pub fn start(reply: fn(usize) -> Reply) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!(
+            "http://{}/v1beta1/text:synthesize",
+            listener.local_addr().unwrap()
+        );
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&received);
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let request = read_request(&stream);
+                let index = {
+                    let mut log = log.lock().unwrap();
+                    log.push(request.clone());
+                    log.len() - 1
+                };
+                let (status, body) = match reply(index) {
+                    Reply::Synthesize { step_ms } => {
+                        let body: Value = serde_json::from_str(&request.body).unwrap();
+                        let ssml = body["input"]["ssml"].as_str().unwrap();
+                        (200, fake_response(ssml, ssml.as_bytes(), step_ms))
+                    }
+                    Reply::Status(status) => (
+                        status,
+                        json!({ "error": { "code": status, "message": "偽の誤り" } }).to_string(),
+                    ),
+                    Reply::Garbage => (200, "{".to_string()),
+                };
+                write!(
+                    stream,
+                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        FakeTts { endpoint, received }
+    }
+
+    /// これまでに受けたリクエスト。
+    pub fn received(&self) -> Vec<Received> {
+        self.received.lock().unwrap().clone()
+    }
+}
+
+fn read_request(stream: &TcpStream) -> Received {
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    let mut parts = line.split_whitespace();
+    let method = parts.next().unwrap().to_string();
+    let path = parts.next().unwrap().to_string();
+    let (mut length, mut api_key) = (0, None);
+    loop {
+        let mut header = String::new();
+        reader.read_line(&mut header).unwrap();
+        let header = header.trim_end();
+        if header.is_empty() {
+            break;
+        }
+        let (name, value) = header.split_once(':').unwrap();
+        match name.to_ascii_lowercase().as_str() {
+            "content-length" => length = value.trim().parse().unwrap(),
+            "x-goog-api-key" => api_key = Some(value.trim().to_string()),
+            _ => {}
+        }
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).unwrap();
+    Received {
+        method,
+        path,
+        api_key,
+        body: String::from_utf8(body).unwrap(),
+    }
 }
