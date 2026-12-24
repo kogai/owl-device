@@ -1,0 +1,17 @@
+version: "3"
+
+tasks:
+  init:
+    cmds:
+      - terraform init
+
+  check:
+    deps: [init]
+    cmds:
+      - terraform fmt -check
+      - terraform validate
+
+  apply:
+    deps: [init]
+    cmds:
+      - terraform apply

@@ -1,0 +1,5 @@
+# state には API キーが平文で入る。
+*.tfstate
+*.tfstate.*
+.terraform/
+*.tfvars

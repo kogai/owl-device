@@ -1,0 +1,8 @@
+# 取ってくるファイルのチェックサムは mise.lock で固定する。版を変えたら `mise lock` で mise.lock も直す。
+[tools]
+terraform = "1.17.3"
+task = "3.55.0"
+
+[env]
+# terraform が版の確かめに checkpoint-api.hashicorp.com へ問い合わせるのを止める。
+CHECKPOINT_DISABLE = "1"
