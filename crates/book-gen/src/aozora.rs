@@ -16,8 +16,8 @@ pub struct Book {
     pub dropped_gaiji: usize,
 }
 
-/// 本文の章。章の見出し（大見出しか中見出しの注記の付いた行か、行の頭の大か中の同行見出しか窓見出しか、
-/// 全角の空白 3 つ以上で字下げした行）で始まる。
+/// 本文の章。章の見出しで始まる。章の見出しは、大見出しか中見出しの注記の付いた行、
+/// 行の頭にある、大見出しか中見出しの同行見出し・窓見出し、全角の空白 3 つ以上で字下げした行のどれかである。
 /// 本文の段落より前に見出しが続くときは、後の見出しを同じ章の中の見出しにする。
 /// 最初の見出しより前に本文があれば、題名を見出しにした章にする。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,6 +116,10 @@ pub fn read_aozora_zip(bytes: &[u8]) -> Result<String, Error> {
 /// 青空文庫の注記の始まりと終わり。
 const NOTE_OPEN: &str = "［＃";
 const NOTE_CLOSE: char = '］';
+/// `「X」は中見出し` のような、前の文字列 X に付ける注記で、X と注記の種類の間に置く文字列。
+const NOTE_KIND_SEPARATOR: &str = "」は";
+/// 開始／終了型の注記のうち、終わりの注記の種類の終わりに付く文字列。
+const NOTE_END_SUFFIX: &str = "終わり";
 /// 外字の注記の前に置く記号。
 const GAIJI_SYMBOL: char = '※';
 /// 凡例の区切りの行の頭。
@@ -275,9 +279,10 @@ fn notes(line: &str) -> impl Iterator<Item = (usize, usize, &str)> {
     })
 }
 
-/// 注記の種類。`「X」は中見出し` のような、前の文字列 X に付ける注記では `」は` より後を返す。
+/// 注記の種類。`「X」は中見出し` のような、前の文字列 X に付ける注記では `NOTE_KIND_SEPARATOR` より後を返す。
 fn note_kind(note: &str) -> &str {
-    note.rsplit_once("」は").map_or(note, |(_, kind)| kind)
+    note.rsplit_once(NOTE_KIND_SEPARATOR)
+        .map_or(note, |(_, kind)| kind)
 }
 
 /// 見出しの下に本文が同じ行で続く、同行見出しか窓見出しの注記の種類か。
@@ -295,21 +300,24 @@ fn heading_level(kind: &str) -> Option<Level> {
     }
 }
 
-/// 行の頭にある同行見出しか窓見出しを、見出しの部分・その段・行の残りに分ける。
+/// 行の頭にある同行見出しか窓見出しを、見出しの部分・見出しのレベル・行の残りに分けて返す。
 /// 行の中ほどにある見出しは、章を分けると文の途中で章が変わるので、`None` を返して本文にする。
 fn run_in_heading(line: &str) -> Option<(&str, Level, &str)> {
     let (start, end, note) = notes(line).find(|(_, _, note)| {
         let kind = note_kind(note);
         // 開始／終了型の注記では、終わりの注記で見出しの範囲が決まる。
-        is_run_in(kind) && (kind != *note || kind.ends_with("終わり"))
+        is_run_in(kind) && (kind != *note || kind.ends_with(NOTE_END_SUFFIX))
     })?;
     let level = heading_level(note_kind(note))?;
     let heading = &line[..end];
     let plain = |text: &str| Sentence(segments(text, &mut 0)).plain();
-    let at_line_head = match note.rsplit_once("」は") {
+    let at_line_head = match note.rsplit_once(NOTE_KIND_SEPARATOR) {
         Some((target, _)) => plain(heading).trim() == target.strip_prefix('「')?,
         None => {
-            let open = format!("{NOTE_OPEN}{}{NOTE_CLOSE}", note.strip_suffix("終わり")?);
+            let open = format!(
+                "{NOTE_OPEN}{}{NOTE_CLOSE}",
+                note.strip_suffix(NOTE_END_SUFFIX)?
+            );
             plain(&line[..line[..start].rfind(&open)?])
                 .trim()
                 .is_empty()
@@ -319,10 +327,14 @@ fn run_in_heading(line: &str) -> Option<(&str, Level, &str)> {
 }
 
 /// 1 行の注記を除き、外字を直し、ルビを分ける。
+/// ルビの対象の並びが、本文から落とした外字の位置まで及ぶときは、外字より前の文字にルビを付けず、読みを捨てて、親文字をルビのない本文に残す。
+/// 読みは落とした外字の読みを含むので、外字より後の文字にだけ付けると、本文の文字と読みが食い違う。
+/// 読みを外字の代わりに本文に入れると、外字より前にある同じ語の文字の読みが重なることがある。
 fn segments(line: &str, dropped_gaiji: &mut usize) -> Vec<Segment> {
     let mut segments = Vec::new();
     let mut text = String::new();
     let mut ruby_start: Option<usize> = None;
+    let mut dropped_at: Option<usize> = None;
     let mut rest = line;
     while let Some(c) = rest.chars().next() {
         let gaiji = c == GAIJI_SYMBOL && rest[c.len_utf8()..].starts_with(NOTE_OPEN);
@@ -333,7 +345,10 @@ fn segments(line: &str, dropped_gaiji: &mut usize) -> Vec<Segment> {
             if gaiji {
                 match unicode_of_note(&rest[..end]) {
                     Some(ch) => text.push(ch),
-                    None => *dropped_gaiji += 1,
+                    None => {
+                        *dropped_gaiji += 1;
+                        dropped_at = Some(text.len());
+                    }
                 }
             }
             rest = &rest[end + NOTE_CLOSE.len_utf8()..];
@@ -346,6 +361,9 @@ fn segments(line: &str, dropped_gaiji: &mut usize) -> Vec<Segment> {
                 let (reading, after) = rest.split_once('》').unwrap_or((rest, ""));
                 rest = after;
                 let start = ruby_start.take().unwrap_or_else(|| ruby_base_start(&text));
+                if dropped_at.is_some_and(|at| at >= start) {
+                    continue;
+                }
                 let base = text.split_off(start);
                 if base.is_empty() {
                     continue;
@@ -353,6 +371,7 @@ fn segments(line: &str, dropped_gaiji: &mut usize) -> Vec<Segment> {
                 if !text.is_empty() {
                     segments.push(Segment::Text(std::mem::take(&mut text)));
                 }
+                dropped_at = None;
                 segments.push(Segment::Ruby {
                     base,
                     reading: reading.to_string(),
@@ -399,7 +418,7 @@ fn ruby_base_start(text: &str) -> usize {
 }
 
 /// 文字の文字種。注記一覧のルビの項のとおり、「仝々〆〇ヶ」を漢字にし、平仮名と片仮名を別の文字種にする。
-/// アクセント付きの欧文の文字も、`｜` なしでルビを付けるとあるので、アルファベットにする。
+/// アクセント付きの欧文の文字（U+00C0〜U+024F）をアルファベットにすることは、注記一覧に書かれておらず、推測である。
 /// 長音符の「ー」を片仮名にすることは、注記一覧に書かれておらず、片仮名の語の中で使うことからの推測である。
 fn char_class(c: char) -> Option<CharClass> {
     match c {

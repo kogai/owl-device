@@ -14,7 +14,7 @@ const OPS_NAMESPACE: &str = "http://www.idpf.org/2007/ops";
 const XHTML_MEDIA_TYPE: &str = "application/xhtml+xml";
 
 /// EPUB の中で、パッケージの文書・XHTML・SMIL・音声を平らに置くフォルダ。
-/// 読み上げの機器（kogai/owl-goes-hoot）は、その main の `device/core/src/book_file.rs` の `BookFilePath::resolve` のとおり、
+/// 読み上げの機器（kogai/owl-goes-hoot）は、main ブランチの `device/core/src/book_file.rs` の `BookFilePath::resolve` のとおり、
 /// SMIL の `audio` の `src` を本のフォルダの直下のファイルとしてだけ解決するので、フォルダを分けない。
 /// 作った EPUB をその機器が読めるかは、このリポジトリでは確かめていない。
 const CONTENT_DIR: &str = "EPUB";
@@ -34,6 +34,7 @@ struct Synthesized {
 /// `syntheses` は、リクエストの名前から、そのリクエストの合成の結果を引く。
 /// 文の区間は、その文の `<mark>` の時刻から、次の文の `<mark>`（最後の文では `END_MARK`）の時刻までとする。
 /// 区間の長さが 0 の文は、XHTML に置き、SMIL の `<par>` を作らない。文を持たない章は EPUB に入れない。
+/// 区間を 1 つも持たない章は、XHTML だけを入れ、SMIL・音声・`media-overlay` の属性・その章の `media:duration` を作らない。
 /// `modified` は OPF の `dcterms:modified` の値（`CCYY-MM-DDThh:mm:ssZ`）である。
 pub fn build_epub(
     book: &Book,
@@ -60,9 +61,24 @@ pub fn build_epub(
     let mut durations = Vec::new();
     for (index, chapter) in spoken_chapters(book) {
         let name = chapter_name(index);
+        let chapter_requests: Vec<&SynthesisRequest> =
+            requests.iter().filter(|r| r.chapter == index).collect();
+        let synthesized = chapter_requests
+            .iter()
+            .map(|request| synthesized(request, syntheses))
+            .collect::<Result<Vec<_>, _>>()?;
+        let xhtml = chapter_xhtml_file(index);
+        put(
+            &content(&xhtml),
+            chapter_xhtml(chapter).as_bytes(),
+            deflated,
+        )?;
+        if synthesized.iter().all(|s| s.clips.is_empty()) {
+            manifest.push(item(&name, &xhtml, XHTML_MEDIA_TYPE, ""));
+            continue;
+        }
         let mut clips = Vec::new();
-        for request in requests.iter().filter(|r| r.chapter == index) {
-            let synthesized = synthesized(request, syntheses)?;
+        for (request, synthesized) in chapter_requests.into_iter().zip(synthesized) {
             let format = synthesized.format;
             let audio = format!("{}.{}", request.name, format.file_extension());
             put(&content(&audio), &synthesized.audio, stored)?;
@@ -74,14 +90,8 @@ pub fn build_epub(
                     .map(|(id, begin, end)| (id, audio.clone(), begin, end)),
             );
         }
-        let xhtml = chapter_xhtml_file(index);
         let smil = format!("{name}.{SMIL_FILE_EXTENSION}");
         let smil_id = format!("{name}-smil");
-        put(
-            &content(&xhtml),
-            chapter_xhtml(chapter).as_bytes(),
-            deflated,
-        )?;
         put(
             &content(&smil),
             smil_document(&xhtml, &clips).as_bytes(),

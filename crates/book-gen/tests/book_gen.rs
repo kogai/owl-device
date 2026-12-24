@@ -658,3 +658,53 @@ fn clip_ending_before_it_begins_is_an_error() {
         })
     );
 }
+
+#[test]
+fn ruby_after_a_dropped_gaiji_is_not_moved_onto_the_characters_before_it() {
+    let book = parse_aozora(
+        "題\n著\n\n　そこの※［＃「虫＋廷」、第3水準1-91-43］《やんま》を見た。\n　髪を※［＃「てへん＋劣」、第3水準1-84-77］《むし》る。\n",
+    );
+    let sentences: Vec<&Sentence> = book.chapters[0].sentences().collect();
+    assert_eq!(sentences[0].0, [text("そこのを見た。")]);
+    assert_eq!(sentences[1].0, [text("髪をる。")]);
+    assert_eq!(book.dropped_gaiji, 2);
+}
+
+#[test]
+fn chapter_whose_clips_are_all_zero_length_has_only_its_xhtml() {
+    let book = parse_aozora(SOURCE);
+    let requests = google_requests(&book).unwrap();
+    let mut responses: HashMap<String, String> = requests
+        .iter()
+        .map(|r| (r.name.clone(), fake_response(&r.ssml, b"mp3", 1_000)))
+        .collect();
+    set_mark_time(&mut responses, "chapter-003-001", "s2", 0.0);
+    set_mark_time(&mut responses, "chapter-003-001", END_MARK, 0.0);
+    let bytes = build_epub(
+        &book,
+        &requests,
+        &syntheses(&responses),
+        "2026-12-14T00:00:00Z",
+    )
+    .unwrap();
+    let mut epub = open_epub(bytes);
+    assert!(epub.index_for_name("EPUB/chapter-003.xhtml").is_some());
+    assert!(epub.index_for_name("EPUB/chapter-003.smil").is_none());
+    assert!(epub.index_for_name("EPUB/chapter-003-001.mp3").is_none());
+
+    let opf = entry(&mut epub, "EPUB/package.opf");
+    let doc = roxmltree::Document::parse(&opf).unwrap();
+    let chapter = doc
+        .descendants()
+        .find(|n| n.attribute("id") == Some("chapter-003"))
+        .unwrap();
+    assert_eq!(chapter.attribute("media-overlay"), None);
+    assert!(!opf.contains("chapter-003-smil"));
+    assert!(!opf.contains("chapter-003-001"));
+    let spine: Vec<&str> = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("itemref"))
+        .map(|n| n.attribute("idref").unwrap())
+        .collect();
+    assert_eq!(spine, ["chapter-001", "chapter-002", "chapter-003"]);
+}
