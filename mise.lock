@@ -2,6 +2,14 @@
 
 lockfile_version = 5
 
+[[tools.rust]]
+version = "1.100.1"
+backend = "core:rust"
+specifiers = ["1.100.1"]
+
+[tools.rust.options]
+components = "clippy,rustfmt"
+
 [[tools.task]]
 version = "3.55.0"
 backend = "aqua:go-task/task"

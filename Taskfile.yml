@@ -27,3 +27,10 @@ tasks:
     dir: infra
     cmds:
       - terraform output -raw texttospeech_api_key
+
+  test:
+    desc: Rust の整形と lint を検査し、テストを走らせる
+    cmds:
+      - mise exec -- cargo fmt --check
+      - mise exec -- cargo clippy --all-targets -- -D warnings
+      - mise exec -- cargo test

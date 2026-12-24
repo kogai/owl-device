@@ -1,0 +1,423 @@
+//! 統合テスト：青空文庫の書式の架空の本のテキストを章と文に分け、合成のリクエストを作り、合成の結果をまねた応答から EPUB を作る。
+//! 作った EPUB の SMIL の区間が応答の時刻どおりであることと、OPF・nav・XHTML の中身を確かめる。
+
+mod common;
+
+use std::collections::HashMap;
+use std::io::{Cursor, Write};
+
+use book_gen::{
+    build_epub, google_request_body, google_requests, parse_aozora, parse_google_response,
+    read_aozora_zip, Book, Error, ParagraphKind, Segment, Sentence, Synthesis, SynthesisRequest,
+    END_MARK, GOOGLE_SSML_MAX_BYTES,
+};
+use common::{entry, entry_bytes, fake_response, marks, open_epub, smil_pars, Par};
+use serde_json::{json, Value};
+use zip::CompressionMethod;
+
+const SOURCE: &str = "\
+架空の本
+架空の著者
+
+-------------------------------------------------------
+【テキスト中に現れる記号について】
+
+《》：ルビ
+-------------------------------------------------------
+
+　僕は港の灯台守である。僕は猫を飼っている。
+［＃３字下げ］第一章［＃「第一章」は大見出し］
+　｜灯台《とうだい》に登る。猫は「もう帰ろう。」と鳴いた。それから※［＃「sparkles」、U+2728、1-2-3］と※［＃「てへん＋劣」、第4水準2-13-28］。
+［＃５字下げ］＊［＃「＊」は小見出し］
+　海の上で星座《せいざ》を数える。A&Bの船が来た！
+［＃３字下げ］第二章［＃「第二章」は大見出し］
+
+　短い。
+底本：「架空の本」架空の文庫
+";
+
+fn text(s: &str) -> Segment {
+    Segment::Text(s.into())
+}
+
+fn ruby(base: &str, reading: &str) -> Segment {
+    Segment::Ruby {
+        base: base.into(),
+        reading: reading.into(),
+    }
+}
+
+#[test]
+fn source_splits_into_chapters_paragraphs_and_sentences() {
+    let book = parse_aozora(SOURCE);
+    assert_eq!(book.title, "架空の本");
+    assert_eq!(book.author, "架空の著者");
+    assert_eq!(book.dropped_gaiji, 1);
+    let titles: Vec<&str> = book.chapters.iter().map(|c| c.title.as_str()).collect();
+    assert_eq!(titles, ["架空の本", "第一章", "第二章"]);
+    let first: Vec<String> = book.chapters[0].sentences().map(Sentence::plain).collect();
+    assert_eq!(first, ["僕は港の灯台守である。", "僕は猫を飼っている。"]);
+    let part_one: Vec<&Sentence> = book.chapters[1].sentences().collect();
+    assert_eq!(
+        part_one.iter().map(|s| s.plain()).collect::<Vec<_>>(),
+        [
+            "第一章",
+            "灯台に登る。",
+            "猫は「もう帰ろう。」と鳴いた。",
+            "それから\u{2728}と。",
+            "＊",
+            "海の上で星座を数える。",
+            "A&Bの船が来た！",
+        ]
+    );
+    assert_eq!(part_one[1].0, [ruby("灯台", "とうだい"), text("に登る。")]);
+    assert_eq!(
+        part_one[5].0,
+        [text("海の上で"), ruby("星座", "せいざ"), text("を数える。")]
+    );
+    let kinds: Vec<ParagraphKind> = book.chapters[1].paragraphs.iter().map(|p| p.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            ParagraphKind::Heading,
+            ParagraphKind::Body,
+            ParagraphKind::Heading,
+            ParagraphKind::Body,
+        ]
+    );
+    let last: Vec<String> = book.chapters[2].sentences().map(Sentence::plain).collect();
+    assert_eq!(last, ["第二章", "短い。"]);
+}
+
+/// 見出しを注記でなく全角の空白の字下げで書き、場面を「＊」と「○」だけの行で区切ったテキスト。青空文庫には、この書き方のテキストもある。
+const INDENTED_SOURCE: &str = "\
+字下げの本
+架空の著者
+
+　　　　　第一章
+
+［＃改ページ］
+
+　　　　　前置き
+
+　僕は南の島で笛を習った。
+
+　　　　　　　　＊
+
+（三月一日）
+　朝、パンを焼く。
+　　　　　第二章
+
+　　　○
+
+おしまい！
+底本：「字下げの本」架空の文庫
+";
+
+#[test]
+fn indented_lines_head_chapters_and_mark_only_lines_break_scenes() {
+    let book = parse_aozora(INDENTED_SOURCE);
+    let titles: Vec<&str> = book.chapters.iter().map(|c| c.title.as_str()).collect();
+    assert_eq!(titles, ["第一章", "第二章"]);
+    let part_one = &book.chapters[0];
+    let kinds: Vec<ParagraphKind> = part_one.paragraphs.iter().map(|p| p.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            ParagraphKind::Heading,
+            ParagraphKind::Heading,
+            ParagraphKind::Body,
+            ParagraphKind::Break,
+            ParagraphKind::Body,
+            ParagraphKind::Body,
+        ]
+    );
+    let sentences: Vec<String> = part_one.sentences().map(Sentence::plain).collect();
+    assert_eq!(
+        sentences,
+        [
+            "第一章",
+            "前置き",
+            "僕は南の島で笛を習った。",
+            "（三月一日）",
+            "朝、パンを焼く。",
+        ]
+    );
+    let part_two: Vec<String> = book.chapters[1].sentences().map(Sentence::plain).collect();
+    assert_eq!(part_two, ["第二章", "おしまい！"]);
+
+    let (_, bytes) = epub_with_fake_responses(&book);
+    let mut epub = open_epub(bytes);
+    let xhtml = entry(&mut epub, "EPUB/chapter-001.xhtml");
+    let doc = xhtml_document(&xhtml);
+    assert_eq!(
+        doc.descendants().filter(|n| n.has_tag_name("hr")).count(),
+        1
+    );
+    assert_eq!(
+        smil_pars(&entry(&mut epub, "EPUB/chapter-001.smil")).len(),
+        5
+    );
+}
+
+#[test]
+fn text_file_in_aozora_zip_is_read_as_shift_jis() {
+    let (encoded, _, _) = encoding_rs::SHIFT_JIS.encode(SOURCE);
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    zip.start_file("book.txt", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(&encoded).unwrap();
+    let bytes = zip.finish().unwrap().into_inner();
+    assert_eq!(read_aozora_zip(&bytes).unwrap(), SOURCE);
+}
+
+#[test]
+fn each_request_marks_every_sentence_and_reads_ruby_as_alias() {
+    let book = parse_aozora(SOURCE);
+    let requests = google_requests(&book).unwrap();
+    let names: Vec<&str> = requests.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["chapter-001-001", "chapter-002-001", "chapter-003-001"]
+    );
+    let second = &requests[1];
+    assert_eq!(
+        second.sentence_ids,
+        ["s1", "s2", "s3", "s4", "s5", "s6", "s7"]
+    );
+    assert_eq!(
+        marks(&second.ssml),
+        ["s1", "s2", "s3", "s4", "s5", "s6", "s7", END_MARK]
+    );
+    assert!(second
+        .ssml
+        .contains("<s><sub alias=\"とうだい\">灯台</sub>に登る。</s>"));
+    assert!(second.ssml.contains("A&amp;Bの船"));
+    roxmltree::Document::parse(&second.ssml).unwrap();
+
+    let body: Value = serde_json::from_str(&google_request_body(second)).unwrap();
+    assert_eq!(body["input"]["ssml"], second.ssml.as_str());
+    assert_eq!(body["enableTimePointing"], json!(["SSML_MARK"]));
+    assert_eq!(body["audioConfig"]["audioEncoding"], "MP3");
+    assert_eq!(body["voice"]["languageCode"], "ja-JP");
+}
+
+/// 「あ」を `chars` 個並べた 1 文の段落を、`count` 個並べた本のテキスト。
+fn long_book(count: usize, chars: usize) -> String {
+    let line = format!("　{}。\n", "あ".repeat(chars));
+    format!("題\n著者\n\n{}", line.repeat(count))
+}
+
+#[test]
+fn long_chapter_is_split_into_requests_within_the_limit_at_sentence_boundaries() {
+    let book = parse_aozora(&long_book(10, 400));
+    let requests = google_requests(&book).unwrap();
+    assert!(requests.len() > 1);
+    let mut ids = Vec::new();
+    for request in &requests {
+        assert!(
+            request.ssml.len() <= GOOGLE_SSML_MAX_BYTES,
+            "{}",
+            request.name
+        );
+        ids.extend(request.sentence_ids.iter().cloned());
+    }
+    let expected: Vec<String> = (1..=10).map(|i| format!("s{i}")).collect();
+    assert_eq!(ids, expected);
+    assert_eq!(requests[1].name, "chapter-001-002");
+}
+
+#[test]
+fn sentence_beyond_the_limit_alone_is_an_error() {
+    let book = parse_aozora(&long_book(1, GOOGLE_SSML_MAX_BYTES / 3));
+    assert_eq!(
+        google_requests(&book),
+        Err(Error::SentenceTooLong {
+            chapter: "chapter-001".into(),
+            sentence: "s1".into(),
+        })
+    );
+}
+
+/// 応答の JSON を、Google Cloud TTS の応答として読む。
+fn syntheses(responses: &HashMap<String, String>) -> HashMap<String, Synthesis> {
+    responses
+        .iter()
+        .map(|(name, text)| (name.clone(), parse_google_response(name, text).unwrap()))
+        .collect()
+}
+
+fn epub_with_fake_responses(book: &Book) -> (Vec<SynthesisRequest>, Vec<u8>) {
+    let requests = google_requests(book).unwrap();
+    let responses: HashMap<String, String> = requests
+        .iter()
+        .map(|r| {
+            (
+                r.name.clone(),
+                fake_response(&r.ssml, r.name.as_bytes(), 1_250),
+            )
+        })
+        .collect();
+    let epub = build_epub(
+        book,
+        &requests,
+        &syntheses(&responses),
+        "2026-12-14T00:00:00Z",
+    )
+    .unwrap();
+    (requests, epub)
+}
+
+/// XHTML は `<!DOCTYPE html>` を持つので、DTD を許して読む。
+fn xhtml_document(text: &str) -> roxmltree::Document<'_> {
+    let options = roxmltree::ParsingOptions {
+        allow_dtd: true,
+        ..Default::default()
+    };
+    roxmltree::Document::parse_with_options(text, options).unwrap()
+}
+
+#[test]
+fn epub_smil_clips_follow_the_timepoints_and_point_at_sentences() {
+    let book = parse_aozora(SOURCE);
+    let (requests, bytes) = epub_with_fake_responses(&book);
+    let mut epub = open_epub(bytes);
+
+    let mimetype = epub.by_index(0).unwrap();
+    assert_eq!(mimetype.name().unwrap(), "mimetype");
+    assert_eq!(mimetype.compression(), CompressionMethod::Stored);
+    drop(mimetype);
+    assert_eq!(entry(&mut epub, "mimetype"), "application/epub+zip");
+
+    let pars = smil_pars(&entry(&mut epub, "EPUB/chapter-002.smil"));
+    let clock = |ms: u32| format!("0:00:{:02}.{:03}", ms / 1000, ms % 1000);
+    let expected: Vec<Par> = (0..7)
+        .map(|i| Par {
+            text: format!("chapter-002.xhtml#s{}", i + 1),
+            audio: "chapter-002-001.mp3".into(),
+            begin: clock(i * 1_250),
+            end: clock((i + 1) * 1_250),
+        })
+        .collect();
+    assert_eq!(pars, expected);
+    assert_eq!(
+        entry_bytes(&mut epub, "EPUB/chapter-002-001.mp3"),
+        requests[1].name.as_bytes()
+    );
+
+    let xhtml = entry(&mut epub, "EPUB/chapter-002.xhtml");
+    let doc = xhtml_document(&xhtml);
+    for par in &pars {
+        let id = par.text.strip_prefix("chapter-002.xhtml#").unwrap();
+        let node = doc
+            .descendants()
+            .find(|n| n.attribute("id") == Some(id))
+            .unwrap_or_else(|| panic!("{id}"));
+        assert!(node.text().is_some() || node.has_children());
+    }
+    let second = doc
+        .descendants()
+        .find(|n| n.attribute("id") == Some("s2"))
+        .unwrap();
+    let ruby = second.children().find(|n| n.has_tag_name("ruby")).unwrap();
+    assert_eq!(ruby.text(), Some("灯台"));
+}
+
+#[test]
+fn package_declares_overlays_durations_and_table_of_contents() {
+    let book = parse_aozora(SOURCE);
+    let (_, bytes) = epub_with_fake_responses(&book);
+    let mut epub = open_epub(bytes);
+
+    let container = entry(&mut epub, "META-INF/container.xml");
+    assert!(container.contains("full-path=\"EPUB/package.opf\""));
+    let opf = entry(&mut epub, "EPUB/package.opf");
+    let doc = roxmltree::Document::parse(&opf).unwrap();
+    let durations: Vec<(Option<&str>, &str)> = doc
+        .descendants()
+        .filter(|n| n.attribute("property") == Some("media:duration"))
+        .map(|n| (n.attribute("refines"), n.text().unwrap()))
+        .collect();
+    // 章の文の数は 2・7・2 で、文 1 つの区間は 1.25 秒である。
+    assert_eq!(
+        durations,
+        [
+            (None, "0:00:13.750"),
+            (Some("#chapter-001-smil"), "0:00:02.500"),
+            (Some("#chapter-002-smil"), "0:00:08.750"),
+            (Some("#chapter-003-smil"), "0:00:02.500"),
+        ]
+    );
+    let chapter = doc
+        .descendants()
+        .find(|n| n.attribute("id") == Some("chapter-002"))
+        .unwrap();
+    assert_eq!(chapter.attribute("href"), Some("chapter-002.xhtml"));
+    assert_eq!(chapter.attribute("media-overlay"), Some("chapter-002-smil"));
+    let spine: Vec<&str> = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("itemref"))
+        .map(|n| n.attribute("idref").unwrap())
+        .collect();
+    assert_eq!(spine, ["chapter-001", "chapter-002", "chapter-003"]);
+    for item in doc.descendants().filter(|n| n.has_tag_name("item")) {
+        let href = item.attribute("href").unwrap();
+        assert!(
+            epub.index_for_name(&format!("EPUB/{href}")).is_some(),
+            "{href}"
+        );
+    }
+
+    let nav = entry(&mut epub, "EPUB/nav.xhtml");
+    let nav = xhtml_document(&nav);
+    let links: Vec<(&str, &str)> = nav
+        .descendants()
+        .filter(|n| n.has_tag_name("a"))
+        .map(|n| (n.attribute("href").unwrap(), n.text().unwrap()))
+        .collect();
+    assert_eq!(
+        links,
+        [
+            ("chapter-001.xhtml", "架空の本"),
+            ("chapter-002.xhtml", "第一章"),
+            ("chapter-003.xhtml", "第二章"),
+        ]
+    );
+}
+
+#[test]
+fn missing_response_or_mark_is_an_error() {
+    let book = parse_aozora(SOURCE);
+    let requests = google_requests(&book).unwrap();
+    let mut responses: HashMap<String, String> = requests
+        .iter()
+        .map(|r| (r.name.clone(), fake_response(&r.ssml, b"mp3", 1_000)))
+        .collect();
+    let modified = "2026-12-14T00:00:00Z";
+
+    let mut without_mark: Value = serde_json::from_str(&responses["chapter-002-001"]).unwrap();
+    without_mark["timepoints"].as_array_mut().unwrap().pop();
+    responses.insert("chapter-002-001".into(), without_mark.to_string());
+    assert_eq!(
+        build_epub(&book, &requests, &syntheses(&responses), modified),
+        Err(Error::MissingMark {
+            request: "chapter-002-001".into(),
+            mark: END_MARK.into(),
+        })
+    );
+
+    responses.remove("chapter-002-001");
+    assert_eq!(
+        build_epub(&book, &requests, &syntheses(&responses), modified),
+        Err(Error::MissingResponse("chapter-002-001".into()))
+    );
+}
+
+#[test]
+fn google_response_without_audio_is_invalid() {
+    let text = json!({ "timepoints": [] }).to_string();
+    assert!(matches!(
+        parse_google_response("chapter-001-001", &text),
+        Err(Error::InvalidResponse { request, .. }) if request == "chapter-001-001"
+    ));
+}
