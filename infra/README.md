@@ -11,7 +11,7 @@ terraform と go-task の版は `infra/mise.toml` で、チェックサムは `i
 
 ## state
 
-state はこのディレクトリの `terraform.tfstate` に置く（Terraform の既定の local backend）。state には API キーが平文で入るので、`.gitignore` でコミットから外している。state のファイルを人に渡したり、共有の場所に置いたりしない。キーを作り直すときは、変数 `key_generation`（既定は 1）の値を上げて `task apply` を走らせる。新しいキーを作ってから古いキーを消すので、apply のあとで新しいキーを登録し直す。登録し直すまでは、古いキーを付けた要求が失敗する。
+state はこのディレクトリの `terraform.tfstate` に置く（Terraform の既定の local backend）。state には API キーが平文で入るので、`.gitignore` でコミットから外している。state のファイルを人に渡したり、共有の場所に置いたりしない。キーを作り直すときは、変数 `key_generation`（既定は 1）の値を上げて `task apply` を走らせる。apply のあとで新しいキーを登録し直す。`create_before_destroy` を付けたが、作り直しの動作は試していない。古いキーは同じ apply の中で消えると見込んでおり、その場合は登録し直すまで古いキーを付けた要求が失敗する（推測）。
 
 ## 前提
 

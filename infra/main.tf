@@ -1,6 +1,6 @@
 provider "google" {
   project = var.project_id
-  # API Keys API を利用者の認証情報で呼ぶと割り当てのプロジェクトを求められると見込んで、そのプロジェクトを割り当ての対象にする。
+  # API Keys API を利用者の認証情報で呼ぶと割り当てのプロジェクトを求められると見込んで、そのプロジェクトを割り当ての対象にする。試していない。
   user_project_override = true
   billing_project       = var.project_id
 }
