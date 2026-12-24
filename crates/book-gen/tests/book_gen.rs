@@ -671,6 +671,41 @@ fn ruby_after_a_dropped_gaiji_is_not_moved_onto_the_characters_before_it() {
 }
 
 #[test]
+fn ruby_with_bar_right_after_a_dropped_gaiji_is_kept() {
+    let book =
+        parse_aozora("題\n著\n\n　※［＃「虫＋廷」、第3水準1-91-43］｜東京《とうきょう》へ行く。\n");
+    let sentences: Vec<&Sentence> = book.chapters[0].sentences().collect();
+    assert_eq!(
+        sentences[0].0,
+        [ruby("東京", "とうきょう"), text("へ行く。")]
+    );
+    assert_eq!(book.dropped_gaiji, 1);
+}
+
+#[test]
+fn ruby_on_non_kanji_right_after_a_dropped_gaiji_is_kept() {
+    let book =
+        parse_aozora("題\n著\n\n　※［＃「虫＋廷」、第3水準1-91-43］ABC《エービーシー》を読む。\n");
+    let sentences: Vec<&Sentence> = book.chapters[0].sentences().collect();
+    assert_eq!(
+        sentences[0].0,
+        [ruby("ABC", "エービーシー"), text("を読む。")]
+    );
+    assert_eq!(book.dropped_gaiji, 1);
+}
+
+#[test]
+fn ruby_whose_base_includes_a_dropped_gaiji_is_dropped() {
+    let book = parse_aozora(
+        "題\n著\n\n　※［＃「虫＋廷」、第3水準1-91-43］東京《やんまとうきょう》へ行く。\n　｜大※［＃「虫＋廷」、第3水準1-91-43］《おおやんま》を見た。\n",
+    );
+    let sentences: Vec<&Sentence> = book.chapters[0].sentences().collect();
+    assert_eq!(sentences[0].0, [text("東京へ行く。")]);
+    assert_eq!(sentences[1].0, [text("大を見た。")]);
+    assert_eq!(book.dropped_gaiji, 2);
+}
+
+#[test]
 fn chapter_whose_clips_are_all_zero_length_has_only_its_xhtml() {
     let book = parse_aozora(SOURCE);
     let requests = google_requests(&book).unwrap();

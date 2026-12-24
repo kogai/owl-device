@@ -327,9 +327,8 @@ fn run_in_heading(line: &str) -> Option<(&str, Level, &str)> {
 }
 
 /// 1 行の注記を除き、外字を直し、ルビを分ける。
-/// ルビの対象の並びが、本文から落とした外字の位置まで及ぶときは、外字より前の文字にルビを付けず、読みを捨てて、親文字をルビのない本文に残す。
-/// 読みは落とした外字の読みを含むので、外字より後の文字にだけ付けると、本文の文字と読みが食い違う。
-/// 読みを外字の代わりに本文に入れると、外字より前にある同じ語の文字の読みが重なることがある。
+/// 親文字が落とした外字を含むときに読みを捨てるのは、読みが外字の読みも含み、外字を除いた親文字に付けると、本文の文字と読みが食い違うからである。
+/// 読みを外字の代わりに本文に入れないのは、親文字に外字より前の文字があると、その文字が本文と読みの両方で二度読まれるからである。
 fn segments(line: &str, dropped_gaiji: &mut usize) -> Vec<Segment> {
     let mut segments = Vec::new();
     let mut text = String::new();
@@ -356,12 +355,26 @@ fn segments(line: &str, dropped_gaiji: &mut usize) -> Vec<Segment> {
         }
         rest = &rest[c.len_utf8()..];
         match c {
-            '｜' => ruby_start = Some(text.len()),
+            '｜' => {
+                ruby_start = Some(text.len());
+                dropped_at = None;
+            }
             '《' => {
                 let (reading, after) = rest.split_once('》').unwrap_or((rest, ""));
                 rest = after;
-                let start = ruby_start.take().unwrap_or_else(|| ruby_base_start(&text));
-                if dropped_at.is_some_and(|at| at >= start) {
+                let bar = ruby_start.take();
+                let start = bar.unwrap_or_else(|| ruby_base_start(&text));
+                // 外字の文字種はわからないので、すぐ後ろに漢字が続くときは、外字も漢字の並びの一部とみなす。
+                let base_includes_dropped = dropped_at.is_some_and(|at| {
+                    at > start
+                        || at == start
+                            && (bar.is_some()
+                                || text[start..]
+                                    .chars()
+                                    .next()
+                                    .is_some_and(|c| char_class(c) == Some(CharClass::Kanji)))
+                });
+                if base_includes_dropped {
                     continue;
                 }
                 let base = text.split_off(start);
