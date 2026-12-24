@@ -9,7 +9,7 @@ base64 = "0.22"
 # 青空文庫のテキストは Shift_JIS で配られる。
 encoding_rs = "0.8"
 serde_json = "1"
-# この環境の外への HTTPS はプロキシを通り、プロキシの CA はシステムの証明書のストアにだけある。webpki-roots の CA の一覧では検証できない。
+# Claude Code のクラウドのセッションの環境では、外への HTTPS がプロキシを通り、プロキシの CA はシステムの証明書のストアにだけある。webpki-roots の CA の一覧では検証できない。
 ureq = { version = "3.6", features = ["platform-verifier"] }
 # 青空文庫の zip を読み、EPUB の zip を書く。どちらも Deflate か無圧縮なので、Deflate のほかの機能を外す。
 zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }

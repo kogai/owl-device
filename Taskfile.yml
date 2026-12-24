@@ -44,23 +44,12 @@ tasks:
     requires:
       vars: [SOURCE_URL]
     vars:
-      # 本の識別名。渡さなければ、zip のファイル名から .zip を除いたものにする。
       BOOK: '{{.BOOK | default (.SOURCE_URL | base | trimSuffix ".zip")}}'
-    deps:
-      - task: book:fetch
-        vars: { SOURCE_URL: '{{.SOURCE_URL}}', BOOK: '{{.BOOK}}' }
-    cmds:
-      - mise exec -- cargo run --release --quiet -p book-gen -- "{{.BOOKS_DIR}}/{{.BOOK}}/source.zip" "{{.BOOKS_DIR}}/{{.BOOK}}/responses" "{{.BOOKS_DIR}}/{{.BOOK}}/{{.BOOK}}.epub"
-
-  book:fetch:
-    internal: true
-    requires:
-      vars: [SOURCE_URL, BOOK]
     env:
       SOURCE_URL: '{{.SOURCE_URL}}'
-    status:
-      - test -f "{{.BOOKS_DIR}}/{{.BOOK}}/source.zip"
+      BOOK: '{{.BOOK}}'
+    preconditions:
+      - sh: 'case "$BOOK" in "" | */* | *..*) exit 1 ;; esac'
+        msg: 本の識別名（BOOK）は、空でなく、/ と .. を含まないものにする
     cmds:
-      - mkdir -p "{{.BOOKS_DIR}}/{{.BOOK}}"
-      - curl --fail --location --silent --show-error --output "{{.BOOKS_DIR}}/{{.BOOK}}/source.zip.part" "$SOURCE_URL"
-      - mv "{{.BOOKS_DIR}}/{{.BOOK}}/source.zip.part" "{{.BOOKS_DIR}}/{{.BOOK}}/source.zip"
+      - mise exec -- cargo run --release --quiet -p book-gen -- "$SOURCE_URL" "{{.BOOKS_DIR}}/$BOOK"

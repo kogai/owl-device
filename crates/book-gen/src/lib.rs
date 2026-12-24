@@ -1,8 +1,9 @@
 //! 青空文庫のテキストから、Google Cloud TTS で合成した音声と Media Overlays（SMIL）の付いた EPUB 3 を作る。
-//! テキストを章と文に分け、文ごとに `<mark>` を付けた合成のリクエストを作り、合成を頼んで応答を保存し、保存した応答から EPUB をまとめる。
+//! 本文の zip を取り、テキストを章と文に分け、文ごとに `<mark>` を付けた合成のリクエストを作り、合成を頼んで応答を保存し、保存した応答から EPUB をまとめる。
 
 mod aozora;
 mod epub;
+mod fetch;
 mod google;
 mod ssml;
 mod synthesize;
@@ -14,11 +15,12 @@ pub use aozora::{
     parse_aozora, read_aozora_zip, Book, Chapter, Paragraph, ParagraphKind, Segment, Sentence,
 };
 pub use epub::build_epub;
+pub use fetch::{fetch_source, HttpClient};
 pub use google::{
     google_request_body, google_requests, parse_google_response, GOOGLE_SSML_MAX_BYTES,
 };
 pub use ssml::{SynthesisRequest, END_MARK};
-pub use synthesize::{build_book, GoogleTts};
+pub use synthesize::{build_book, GoogleTts, Synthesizer};
 
 /// 1 つのリクエストの合成の結果。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,8 +73,29 @@ pub enum Error {
         /// 文の id。
         mark: String,
     },
+    /// 合成の結果の `<mark>` の時刻が、本文の順に並べると前へ戻る。
+    MarksOutOfOrder {
+        /// リクエストの名前。
+        request: String,
+        /// 前の `<mark>` より早い時刻の `<mark>` の名前。
+        mark: String,
+    },
     /// EPUB の zip を書けない。
     Zip(String),
+    /// 本文の zip を取れない。
+    Fetch {
+        /// 本文の zip の URL。
+        url: String,
+        /// 取れない理由。
+        reason: String,
+    },
+    /// 本のフォルダに、別の URL から取った本文の zip がある。
+    SourceUrlChanged {
+        /// 本のフォルダの本文の zip を取った URL。
+        saved: String,
+        /// 今回渡された URL。
+        requested: String,
+    },
     /// 合成を頼めないか、合成のサービスが失敗を返した。
     Synthesis {
         /// リクエストの名前。
@@ -80,7 +103,7 @@ pub enum Error {
         /// 失敗の理由。
         reason: String,
     },
-    /// 応答のファイルを読み書きできない。
+    /// 本のフォルダのファイルを読み書きできない。
     Io(String),
 }
 
@@ -102,11 +125,19 @@ impl fmt::Display for Error {
             Error::ReversedClip { request, mark } => {
                 write!(f, "{request} の {mark} の区間の終わりが始まりより前である")
             }
+            Error::MarksOutOfOrder { request, mark } => {
+                write!(f, "{request} の合成の結果で {mark} の時刻が前の印より早い")
+            }
             Error::Zip(reason) => write!(f, "EPUB を書けない：{reason}"),
+            Error::Fetch { url, reason } => write!(f, "{url} を取れない：{reason}"),
+            Error::SourceUrlChanged { saved, requested } => write!(
+                f,
+                "本のフォルダには {saved} から取った本文がある。{requested} の本は別の識別名で作る"
+            ),
             Error::Synthesis { request, reason } => {
                 write!(f, "{request} の合成に失敗した：{reason}")
             }
-            Error::Io(reason) => write!(f, "応答のファイルを読み書きできない：{reason}"),
+            Error::Io(reason) => write!(f, "ファイルを読み書きできない：{reason}"),
         }
     }
 }

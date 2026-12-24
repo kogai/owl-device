@@ -21,14 +21,24 @@ pub fn marks(ssml: &str) -> Vec<String> {
 
 /// SSML の `<mark>` に、`step_ms` おきの時刻を返した応答をまねる。0 秒の時刻は、proto3 の JSON と同じく省く。
 pub fn fake_response(ssml: &str, audio: &[u8], step_ms: u32) -> String {
-    let timepoints: Vec<Value> = marks(ssml)
+    timed_response(ssml, audio, |i, _| i as u32 * step_ms)
+}
+
+/// SSML の `<mark>` に、`time(何番目か, 印の数)` の時刻（ミリ秒）を返した応答をまねる。0 秒の時刻は省く。
+fn timed_response(ssml: &str, audio: &[u8], time: impl Fn(usize, usize) -> u32) -> String {
+    let names = marks(ssml);
+    let timepoints: Vec<Value> = names
         .iter()
         .enumerate()
-        .map(|(i, mark)| match i {
+        .map(|(i, mark)| match time(i, names.len()) {
             0 => json!({ "markName": mark }),
-            _ => json!({ "markName": mark, "timeSeconds": f64::from(i as u32 * step_ms) / 1000.0 }),
+            ms => json!({ "markName": mark, "timeSeconds": f64::from(ms) / 1000.0 }),
         })
         .collect();
+    response(audio, timepoints)
+}
+
+fn response(audio: &[u8], timepoints: Vec<Value>) -> String {
     json!({
         "audioContent": base64::engine::general_purpose::STANDARD.encode(audio),
         "timepoints": timepoints,
@@ -101,6 +111,10 @@ pub enum Reply {
     Status(u16),
     /// JSON として読めない本体を、200 で返す。
     Garbage,
+    /// `timepoints` のない応答を、200 で返す。
+    WithoutTimepoints,
+    /// `<mark>` の時刻が、後の印ほど早い応答を、200 で返す。
+    Reversed,
 }
 
 /// Google Cloud TTS の `text:synthesize` をまねる、127.0.0.1 の HTTP のサーバー。
@@ -129,11 +143,20 @@ impl FakeTts {
                     log.push(request.clone());
                     log.len() - 1
                 };
+                let ssml = || {
+                    let body: Value = serde_json::from_str(&request.body).unwrap();
+                    body["input"]["ssml"].as_str().unwrap().to_string()
+                };
                 let (status, body) = match reply(index) {
                     Reply::Synthesize { step_ms } => {
-                        let body: Value = serde_json::from_str(&request.body).unwrap();
-                        let ssml = body["input"]["ssml"].as_str().unwrap();
-                        (200, fake_response(ssml, ssml.as_bytes(), step_ms))
+                        let ssml = ssml();
+                        (200, fake_response(&ssml, ssml.as_bytes(), step_ms))
+                    }
+                    Reply::WithoutTimepoints => (200, response(ssml().as_bytes(), Vec::new())),
+                    Reply::Reversed => {
+                        let ssml = ssml();
+                        let reversed = |i, count| (count - i) as u32 * 500;
+                        (200, timed_response(&ssml, ssml.as_bytes(), reversed))
                     }
                     Reply::Status(status) => (
                         status,
@@ -141,21 +164,55 @@ impl FakeTts {
                     ),
                     Reply::Garbage => (200, "{".to_string()),
                 };
-                write!(
-                    stream,
-                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                )
-                .unwrap();
+                respond(&mut stream, status, "application/json", body.as_bytes());
             }
         });
         FakeTts { endpoint, received }
     }
 
-    /// これまでに受けたリクエスト。
     pub fn received(&self) -> Vec<Received> {
         self.received.lock().unwrap().clone()
     }
+}
+
+/// 決まったファイルを GET に返す、127.0.0.1 の HTTP のサーバー。青空文庫の本文の zip の置き場をまねる。
+pub struct FakeSource {
+    /// ファイルの URL。
+    pub url: String,
+    received: Arc<Mutex<Vec<Received>>>,
+}
+
+impl FakeSource {
+    /// `status` が 200 なら `file` を、ほかの番号なら空の本体を返す。
+    pub fn start(status: u16, file: Vec<u8>) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/cards/book.zip", listener.local_addr().unwrap());
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&received);
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                log.lock().unwrap().push(read_request(&stream));
+                let body: &[u8] = if status == 200 { &file } else { &[] };
+                respond(&mut stream, status, "application/zip", body);
+            }
+        });
+        FakeSource { url, received }
+    }
+
+    pub fn received(&self) -> Vec<Received> {
+        self.received.lock().unwrap().clone()
+    }
+}
+
+fn respond(stream: &mut TcpStream, status: u16, content_type: &str, body: &[u8]) {
+    write!(
+        stream,
+        "HTTP/1.1 {status} X\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    )
+    .unwrap();
+    stream.write_all(body).unwrap();
 }
 
 fn read_request(stream: &TcpStream) -> Received {

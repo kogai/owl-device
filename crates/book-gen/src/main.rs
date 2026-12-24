@@ -1,5 +1,6 @@
-//! 青空文庫の zip から、Google Cloud TTS で合成した音声と Media Overlays の付いた EPUB を作る。
-//! `<zip> <応答のフォルダ> <EPUB>`：応答のフォルダにないリクエストだけ合成を頼んで応答を保存し、保存した応答から EPUB を書く。
+//! 青空文庫の本文の zip から、Google Cloud TTS で合成した音声と Media Overlays の付いた EPUB を作る。
+//! `<本文の zip の URL> <本のフォルダ>`：本文の zip を取って本のフォルダに保存し、本のフォルダの `responses` に応答のないリクエストだけ合成を頼んで応答を保存し、
+//! 保存した応答から、本のフォルダに `<本のフォルダの名前>.epub` を書く。
 //! API キーは環境変数 `GOOGLE_TTS_API_KEY` から読む。
 
 use std::fs;
@@ -7,17 +8,20 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use book_gen::{build_book, GoogleTts};
+use book_gen::{build_book, fetch_source, GoogleTts, HttpClient};
 
 const API_KEY_VARIABLE: &str = "GOOGLE_TTS_API_KEY";
-/// `GOOGLE_TTS_API_KEY` がないときに送る値。キーは、この環境のプロキシがヘッダに差し込む。
+/// `GOOGLE_TTS_API_KEY` がないときに送るダミーの値。Claude Code のクラウドのセッションの環境のプロキシが、本物のキーに差し替える前提で送る。
+/// 差し替わるかは試していない。
 const PROXY_INJECTED_KEY: &str = "injected-by-proxy";
+const RESPONSES_DIR: &str = "responses";
+const EPUB_EXTENSION: &str = "epub";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.as_slice() {
-        [source, responses, epub] => build(source, responses, epub),
-        _ => Err("使い方：<zip> <応答のフォルダ> <EPUB>".into()),
+        [url, book_dir] => build(url, Path::new(book_dir)),
+        _ => Err("使い方：<本文の zip の URL> <本のフォルダ>".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -28,13 +32,18 @@ fn main() -> ExitCode {
     }
 }
 
-fn build(source: &str, responses: &str, epub: &str) -> Result<(), String> {
-    let bytes = fs::read(source).map_err(|e| format!("{source}：{e}"))?;
+fn build(url: &str, book_dir: &Path) -> Result<(), String> {
+    let name = book_dir
+        .file_name()
+        .ok_or_else(|| format!("{}：本のフォルダの名前がない", book_dir.display()))?;
+    let epub = book_dir.join(format!("{}.{EPUB_EXTENSION}", name.to_string_lossy()));
+    let client = HttpClient::from_env();
+    let source = fetch_source(&client, url, book_dir).map_err(|e| e.to_string())?;
     let api_key = std::env::var(API_KEY_VARIABLE).unwrap_or_else(|_| PROXY_INJECTED_KEY.into());
-    let tts = GoogleTts::new(&api_key);
-    let book =
-        build_book(&bytes, &tts, Path::new(responses), &utc_now()).map_err(|e| e.to_string())?;
-    fs::write(epub, book).map_err(|e| format!("{epub}：{e}"))
+    let tts = GoogleTts::new(&client, &api_key);
+    let book = build_book(&source, &tts, &book_dir.join(RESPONSES_DIR), &utc_now())
+        .map_err(|e| e.to_string())?;
+    fs::write(&epub, book).map_err(|e| format!("{}：{e}", epub.display()))
 }
 
 /// いまの UTC の時刻を `CCYY-MM-DDThh:mm:ssZ` で返す。
