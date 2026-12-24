@@ -115,6 +115,8 @@ pub enum Reply {
     WithoutTimepoints,
     /// `<mark>` の時刻が、後の `<mark>` ほど早い応答を、200 で返す。
     Reversed,
+    /// 文の `<mark>` をすべて 0 秒にし、最後の `<mark>` だけに 1 秒を返す応答を、200 で返す。
+    ZeroUntilEnd,
 }
 
 /// Google Cloud TTS の `text:synthesize` をまねる、127.0.0.1 の HTTP のサーバー。
@@ -157,6 +159,11 @@ impl FakeTts {
                         let ssml = ssml();
                         let reversed = |i, count| (count - i) as u32 * 500;
                         (200, timed_response(&ssml, ssml.as_bytes(), reversed))
+                    }
+                    Reply::ZeroUntilEnd => {
+                        let ssml = ssml();
+                        let end_only = |i, count| if i + 1 == count { 1000 } else { 0 };
+                        (200, timed_response(&ssml, ssml.as_bytes(), end_only))
                     }
                     Reply::Status(status) => (
                         status,

@@ -92,7 +92,8 @@ fn error_message(body: &str) -> String {
 
 /// 青空文庫の zip `source_zip` から EPUB を作る。リクエストごとに、送ったリクエストの本体と応答を `responses_dir` の `<リクエストの名前>.json` に保存する。
 /// 同じ本体のリクエストの応答がすでに保存されていれば、合成を頼まず、保存した応答を使う。本体が違えば頼み直して保存し直す。
-/// 文と `END_MARK` の `<mark>` の時刻がそろわない応答や、時刻が本文の順に進まない応答は保存せず、`Error::MissingMark` か `Error::MarksOutOfOrder` を返す。
+/// 文と `END_MARK` の `<mark>` の時刻がそろわない応答、時刻が本文の順に進まない応答、全体の長さが 0 の応答は保存せず、
+/// `Error::MissingMark`・`Error::MarksOutOfOrder`・`Error::ZeroLengthResponse` のどれかを返す。
 /// 合成に失敗したら、そこで止めて `Error::Synthesis` を返す。それまでに保存した応答は残る。
 /// `modified` は OPF の `dcterms:modified` の値（`CCYY-MM-DDThh:mm:ssZ`）である。
 pub fn build_book(
@@ -141,9 +142,10 @@ fn saved_response(path: &Path, body: &str) -> Result<Option<String>, Error> {
     )
 }
 
-/// 文と `END_MARK` の `<mark>` の時刻がすべてあり、本文の順に前へ戻らないことを確かめる。
-/// 長さが 0 の区間は拒まず、EPUB を作るときに扱う。
+/// 文と `END_MARK` の `<mark>` の時刻がすべてあり、本文の順に前へ戻らず、`END_MARK` が最初の文より後であることを確かめる。
+/// 一部の区間の長さが 0 なのは拒まず、EPUB を作るときに扱う。
 fn check_marks(request: &SynthesisRequest, synthesis: &Synthesis) -> Result<(), Error> {
+    let mut first = None;
     let mut previous = 0;
     let marks = request.sentence_ids.iter().map(String::as_str);
     for mark in marks.chain([END_MARK]) {
@@ -160,7 +162,11 @@ fn check_marks(request: &SynthesisRequest, synthesis: &Synthesis) -> Result<(), 
                 mark: mark.into(),
             });
         }
+        first.get_or_insert(time);
         previous = time;
+    }
+    if first.is_some_and(|first| previous <= first) {
+        return Err(Error::ZeroLengthResponse(request.name.clone()));
     }
     Ok(())
 }

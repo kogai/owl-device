@@ -259,15 +259,25 @@ fn response_with_marks_out_of_order_is_not_saved() {
 }
 
 #[test]
-fn response_with_marks_at_the_same_time_is_saved() {
+fn response_with_all_marks_at_zero_is_not_saved() {
+    unusable_response_is_not_saved(
+        "all-zero",
+        |_| Reply::Synthesize { step_ms: 0 },
+        Error::ZeroLengthResponse(REQUESTS[0].into()),
+    );
+}
+
+#[test]
+fn response_with_only_some_clips_of_zero_length_is_saved() {
     let dir = responses_dir("same-time");
-    let server = FakeTts::start(|_| Reply::Synthesize { step_ms: 0 });
-    let _ = build_book(
+    let server = FakeTts::start(|_| Reply::ZeroUntilEnd);
+    build_book(
         &source_zip(),
         &GoogleTts::with_endpoint(&server.endpoint, API_KEY),
         &dir,
         MODIFIED,
-    );
+    )
+    .unwrap();
     let names: Vec<String> = REQUESTS.iter().map(|n| format!("{n}.json")).collect();
     assert_eq!(saved(&dir), names);
 }

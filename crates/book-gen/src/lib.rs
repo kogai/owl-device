@@ -83,6 +83,8 @@ pub enum Error {
         /// 前の <mark> より早い時刻の `<mark>` の名前。
         mark: String,
     },
+    /// 合成の結果の最初の文の `<mark>` と `END_MARK` の時刻が同じで、リクエストの全体の長さが 0 である。
+    ZeroLengthResponse(String),
     /// EPUB の zip を書けない。
     Zip(String),
     /// 本文の zip を取れない。
@@ -128,6 +130,9 @@ impl fmt::Display for Error {
                     f,
                     "{request} の合成の結果で {mark} の時刻が前の <mark> より早い"
                 )
+            }
+            Error::ZeroLengthResponse(request) => {
+                write!(f, "{request} の合成の結果の長さが 0 である")
             }
             Error::Zip(reason) => write!(f, "EPUB を書けない：{reason}"),
             Error::Fetch { url, reason } => write!(f, "{url} を取れない：{reason}"),
