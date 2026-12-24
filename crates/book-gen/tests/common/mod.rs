@@ -24,7 +24,7 @@ pub fn fake_response(ssml: &str, audio: &[u8], step_ms: u32) -> String {
     timed_response(ssml, audio, |i, _| i as u32 * step_ms)
 }
 
-/// SSML の `<mark>` に、`time(何番目か, 印の数)` の時刻（ミリ秒）を返した応答をまねる。0 秒の時刻は省く。
+/// SSML の `<mark>` に、`time(i, count)` の時刻（ミリ秒）を返した応答をまねる。`i` は何番目の `<mark>` か（0 から）、`count` は `<mark>` の数である。0 秒の時刻は省く。
 fn timed_response(ssml: &str, audio: &[u8], time: impl Fn(usize, usize) -> u32) -> String {
     let names = marks(ssml);
     let timepoints: Vec<Value> = names
@@ -113,7 +113,7 @@ pub enum Reply {
     Garbage,
     /// `timepoints` のない応答を、200 で返す。
     WithoutTimepoints,
-    /// `<mark>` の時刻が、後の印ほど早い応答を、200 で返す。
+    /// `<mark>` の時刻が、後の `<mark>` ほど早い応答を、200 で返す。
     Reversed,
 }
 
@@ -177,7 +177,6 @@ impl FakeTts {
 
 /// 決まったファイルを GET に返す、127.0.0.1 の HTTP のサーバー。青空文庫の本文の zip の置き場をまねる。
 pub struct FakeSource {
-    /// ファイルの URL。
     pub url: String,
     received: Arc<Mutex<Vec<Received>>>,
 }

@@ -4,7 +4,9 @@
 mod aozora;
 mod epub;
 mod fetch;
+mod files;
 mod google;
+mod http;
 mod ssml;
 mod synthesize;
 
@@ -15,10 +17,11 @@ pub use aozora::{
     parse_aozora, read_aozora_zip, Book, Chapter, Paragraph, ParagraphKind, Segment, Sentence,
 };
 pub use epub::build_epub;
-pub use fetch::{fetch_source, HttpClient};
+pub use fetch::fetch_source;
 pub use google::{
     google_request_body, google_requests, parse_google_response, GOOGLE_SSML_MAX_BYTES,
 };
+pub use http::HttpClient;
 pub use ssml::{SynthesisRequest, END_MARK};
 pub use synthesize::{build_book, GoogleTts, Synthesizer};
 
@@ -77,18 +80,13 @@ pub enum Error {
     MarksOutOfOrder {
         /// リクエストの名前。
         request: String,
-        /// 前の `<mark>` より早い時刻の `<mark>` の名前。
+        /// 前の <mark> より早い時刻の `<mark>` の名前。
         mark: String,
     },
     /// EPUB の zip を書けない。
     Zip(String),
     /// 本文の zip を取れない。
-    Fetch {
-        /// 本文の zip の URL。
-        url: String,
-        /// 取れない理由。
-        reason: String,
-    },
+    Fetch { url: String, reason: String },
     /// 本のフォルダに、別の URL から取った本文の zip がある。
     SourceUrlChanged {
         /// 本のフォルダの本文の zip を取った URL。
@@ -126,7 +124,10 @@ impl fmt::Display for Error {
                 write!(f, "{request} の {mark} の区間の終わりが始まりより前である")
             }
             Error::MarksOutOfOrder { request, mark } => {
-                write!(f, "{request} の合成の結果で {mark} の時刻が前の印より早い")
+                write!(
+                    f,
+                    "{request} の合成の結果で {mark} の時刻が前の <mark> より早い"
+                )
             }
             Error::Zip(reason) => write!(f, "EPUB を書けない：{reason}"),
             Error::Fetch { url, reason } => write!(f, "{url} を取れない：{reason}"),

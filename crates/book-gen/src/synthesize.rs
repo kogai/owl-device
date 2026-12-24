@@ -1,27 +1,25 @@
 use std::collections::HashMap;
-use std::ffi::OsString;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde_json::{json, Value};
 
 use crate::aozora::{parse_aozora, read_aozora_zip};
 use crate::epub::build_epub;
-use crate::fetch::HttpClient;
+use crate::files::{io_error, read_if_exists, save};
 use crate::google::{google_request_body, google_requests, parse_google_response};
+use crate::http::HttpClient;
 use crate::ssml::{SynthesisRequest, END_MARK};
 use crate::{Error, Synthesis};
 
 /// 合成を頼む宛先。Google Cloud TTS の v1beta1 の `text:synthesize` である。
-/// `<mark>` の時刻を返させる `enableTimePointing` は v1beta1 にだけあると見込む（推測。リファレンスの URL と照らしていない）。
+/// `<mark>` の時刻を返させる `enableTimePointing` は v1beta1 にだけあると見込む（推測。Google Cloud TTS の v1beta1 の REST のリファレンスと照らしていない）。
 const GOOGLE_TTS_ENDPOINT: &str = "https://texttospeech.googleapis.com/v1beta1/text:synthesize";
 
 const API_KEY_HEADER: &str = "x-goog-api-key";
 /// 応答の本体の長さの上限（バイト）。1 回の SSML の上限に収まる文を読んだ mp3 を、base64 にしても収まる長さにする。
 const MAX_RESPONSE_BYTES: u64 = 64 * 1024 * 1024;
 const JSON_EXTENSION: &str = "json";
-/// 書きかけのファイルの名前に足す拡張子。
-const PARTIAL_EXTENSION: &str = "part";
 
 /// リクエストを受けて合成を頼み、Google Cloud TTS の `text:synthesize` の形の応答の本体を返す相手。
 pub trait Synthesizer {
@@ -165,26 +163,4 @@ fn check_marks(request: &SynthesisRequest, synthesis: &Synthesis) -> Result<(), 
         previous = time;
     }
     Ok(())
-}
-
-/// `path` のファイルの中身を返す。ファイルがなければ `None` を返す。
-pub(crate) fn read_if_exists(path: &Path) -> Result<Option<Vec<u8>>, Error> {
-    match fs::read(path) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(io_error(path, e)),
-    }
-}
-
-/// 途中で止まっても、書きかけのファイルが `path` として残らないよう、別の名前に書いてから移す。
-pub(crate) fn save(path: &Path, bytes: &[u8]) -> Result<(), Error> {
-    let mut partial = OsString::from(path);
-    partial.push(format!(".{PARTIAL_EXTENSION}"));
-    let partial = PathBuf::from(partial);
-    fs::write(&partial, bytes).map_err(|e| io_error(&partial, e))?;
-    fs::rename(&partial, path).map_err(|e| io_error(path, e))
-}
-
-pub(crate) fn io_error(path: &Path, e: std::io::Error) -> Error {
-    Error::Io(format!("{}：{e}", path.display()))
 }
