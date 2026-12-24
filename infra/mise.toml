@@ -2,7 +2,3 @@
 [tools]
 terraform = "1.17.3"
 task = "3.55.0"
-
-[env]
-# terraform が版の確かめに checkpoint-api.hashicorp.com へ問い合わせるのを止める。
-CHECKPOINT_DISABLE = "1"

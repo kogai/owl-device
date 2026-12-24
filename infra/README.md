@@ -27,7 +27,7 @@ state はこのディレクトリの `terraform.tfstate` に置く（Terraform �
 2. `export TF_VAR_project_id=<プロジェクトの ID>` でプロジェクトを渡す。
 3. `task check` で書式と設定を確かめる。
 4. `task apply` で計画を確かめて作る。
-5. `terraform output -raw texttospeech_api_key` でキーを表示する。キーはファイルやログに残さない。
+5. `task key` でキーを表示する。キーはファイルやログに残さない。
 
 Terraform で作れないので、ここからは手で行う。
 
